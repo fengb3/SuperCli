@@ -1,5 +1,7 @@
 ﻿namespace SuperCli;
 
-public class Class1
+public class CommandLineInterfaceContext
 {
+    public string CommandName { get; set; }
+    public string[] Arguments { get; set; }
 }

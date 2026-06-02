@@ -3,7 +3,10 @@
     <File Path="docs/superpowers/specs/2026-06-01-super-cli-design.md" />
     <File Path="docs/superpowers/specs/2026-06-02-easy-dependency-injection-design.md" />
   </Folder>
+  <Project Path="SuperCli.Abstractions/SuperCli.Abstractions.csproj" />
+  <Project Path="SuperCli.Demo/SuperCli.Demo.csproj" />
   <Project Path="SuperCli/SuperCli.csproj" />
   <Project Path="src/EasyDependencyInjection/EasyDependencyInjection.csproj" />
   <Project Path="src/EasyDependencyInjection.SourceGenerator/EasyDependencyInjection.SourceGenerator.csproj" />
+  <Project Path="src/SuperCli.SourceGenerator/SuperCli.SourceGenerator.csproj" />
 </Solution>

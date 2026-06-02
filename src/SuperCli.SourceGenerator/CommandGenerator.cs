@@ -1,0 +1,218 @@
+using System.Collections.Immutable;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
+
+namespace SuperCli.SourceGenerator;
+
+[Generator]
+public sealed class CommandGenerator : IIncrementalGenerator
+{
+    private const string CommandAttributeFullName = "SuperCli.Abstractions.CommandAttribute";
+
+    private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
+        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
+        genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters);
+
+    private static readonly SymbolDisplayFormat NamespaceFormat = new(
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
+
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        var commandClasses = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => node is ClassDeclarationSyntax { AttributeLists.Count: > 0 },
+                transform: static (ctx, _) => BuildCommandClassModel(ctx))
+            .Where(static m => m is not null);
+
+        context.RegisterSourceOutput(commandClasses, (spc, model) =>
+        {
+            var source = CommandEmitter.Emit(model!);
+            var fileName = $"{model!.ContainingType.Replace('.', '_')}.g.cs";
+            spc.AddSource(fileName, SourceText.From(source, Encoding.UTF8));
+        });
+    }
+
+    private static CommandClassModel? BuildCommandClassModel(GeneratorSyntaxContext context)
+    {
+        var classDecl = (ClassDeclarationSyntax)context.Node;
+        var semanticModel = context.SemanticModel;
+        var typeSymbol = semanticModel.GetDeclaredSymbol(classDecl) as INamedTypeSymbol;
+
+        if (typeSymbol is null)
+            return null;
+
+        if (typeSymbol.IsAbstract || typeSymbol.IsStatic)
+            return null;
+
+        if (typeSymbol.TypeParameters.Length > 0 && typeSymbol.TypeArguments.Length == 0)
+            return null;
+
+        // Check for class-level [Command]
+        string? classCommandName = null;
+        foreach (var attr in typeSymbol.GetAttributes())
+        {
+            if (attr.AttributeClass is null)
+                continue;
+
+            var attrName = attr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
+
+            if (attrName == CommandAttributeFullName)
+            {
+                if (attr.ConstructorArguments.Length > 0 &&
+                    attr.ConstructorArguments[0].Value is string name)
+                {
+                    classCommandName = name;
+                }
+
+                break;
+            }
+        }
+
+        if (classCommandName is null)
+            return null;
+
+        var model = new CommandClassModel
+        {
+            ClassCommandName = classCommandName,
+            ContainingType = typeSymbol.ToDisplayString(FullyQualifiedFormat),
+            ContainingNamespace = typeSymbol.ContainingNamespace.ToDisplayString(NamespaceFormat),
+            Location = classDecl.Identifier.GetLocation()
+        };
+
+        // Iterate methods, find those with [Command]
+        foreach (var member in typeSymbol.GetMembers())
+        {
+            if (member is not IMethodSymbol method)
+                continue;
+
+            if (method.DeclaredAccessibility != Accessibility.Public)
+                continue;
+
+            if (method.MethodKind != MethodKind.Ordinary)
+                continue;
+
+            string? methodCommandName = null;
+
+            foreach (var attr in method.GetAttributes())
+            {
+                if (attr.AttributeClass is null)
+                    continue;
+
+                var attrName = attr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
+
+                if (attrName == CommandAttributeFullName)
+                {
+                    if (attr.ConstructorArguments.Length > 0 &&
+                        attr.ConstructorArguments[0].Value is string mname)
+                    {
+                        methodCommandName = mname;
+                    }
+
+                    break;
+                }
+            }
+
+            if (methodCommandName is null)
+                continue;
+
+            var methodModel = new CommandMethodModel
+            {
+                CommandName = methodCommandName,
+                MethodName = method.Name,
+                ContainingType = model.ContainingType,
+                Location = method.Locations.FirstOrDefault()
+            };
+
+            // Build parameter models
+            foreach (var param in method.Parameters)
+            {
+                var paramType = param.Type;
+                var paramFullyQualified = paramType!.ToDisplayString(FullyQualifiedFormat);
+                var specialType = paramType.SpecialType;
+
+                // Check if excluded type
+                var isExcluded = IsExcludedType(paramType, FullyQualifiedFormat);
+
+                var kebabName = ToKebabCase(param.Name);
+                var isFlag = specialType == SpecialType.System_Boolean;
+                var isRequired = !param.HasExplicitDefaultValue;
+                var defaultValueExpr = param.HasExplicitDefaultValue
+                    ? FormatDefaultValue(param.ExplicitDefaultValue, paramType)
+                    : null;
+
+                methodModel.Parameters.Add(new ParameterModel
+                {
+                    Name = param.Name,
+                    KebabName = kebabName,
+                    FullyQualifiedType = paramFullyQualified,
+                    SpecialType = specialType,
+                    IsRequired = isRequired,
+                    DefaultValueExpr = defaultValueExpr,
+                    IsFlag = isFlag,
+                    IsExcluded = isExcluded,
+                    IsReferenceType = paramType.IsReferenceType
+                });
+            }
+
+            model.Methods.Add(methodModel);
+        }
+
+        if (model.Methods.Count == 0)
+            return null;
+
+        return model;
+    }
+
+    private static bool IsExcludedType(ITypeSymbol type, SymbolDisplayFormat format)
+    {
+        var fullName = type.ToDisplayString(format);
+        switch (fullName)
+        {
+            case "System.Threading.CancellationToken":
+            case "SuperCli.Abstractions.CommandExecuteContext":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static string ToKebabCase(string name)
+    {
+        if (name.Length == 0)
+            return name;
+
+        var sb = new StringBuilder(name.Length + 4);
+        for (int i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (i > 0 && char.IsUpper(c))
+            {
+                sb.Append('-');
+                sb.Append(char.ToLower(c));
+            }
+            else
+            {
+                sb.Append(char.ToLower(c));
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string? FormatDefaultValue(object? value, ITypeSymbol type)
+    {
+        if (value is null) return "null";
+        if (value is bool b) return b ? "true" : "false";
+        if (value is string s) return $"\"{s}\"";
+        if (value is char c) return $"'{c}'";
+        if (value.GetType().IsEnum)
+            return $"{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{value}";
+        return value.ToString();
+    }
+}
