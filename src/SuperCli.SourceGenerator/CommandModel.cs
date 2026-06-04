@@ -28,6 +28,7 @@ public sealed class CommandMethodModel
 public sealed class CommandClassModel
 {
     public string ClassCommandName { get; set; } = "";
+    public string FullClassCommandPath { get; set; } = "";
     public string ContainingType { get; set; } = "";
     public string ContainingNamespace { get; set; } = "";
     public List<CommandMethodModel> Methods { get; set; } = [];

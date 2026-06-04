@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
@@ -30,11 +31,12 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 transform: static (ctx, _) => BuildCommandClassModel(ctx))
             .Where(static m => m is not null);
 
-        context.RegisterSourceOutput(commandClasses, (spc, model) =>
+        var allCommandClasses = commandClasses.Collect();
+
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
         {
-            var source = CommandEmitter.Emit(model!);
-            var fileName = $"{model!.ContainingType.Replace('.', '_')}.g.cs";
-            spc.AddSource(fileName, SourceText.From(source, Encoding.UTF8));
+            var source = CommandEmitter.EmitAll(models);
+            spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(source, Encoding.UTF8));
         });
     }
 
@@ -80,6 +82,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         var model = new CommandClassModel
         {
             ClassCommandName = classCommandName,
+            FullClassCommandPath = BuildFullCommandPath(typeSymbol, classCommandName, FullyQualifiedFormat),
             ContainingType = typeSymbol.ToDisplayString(FullyQualifiedFormat),
             ContainingNamespace = typeSymbol.ContainingNamespace.ToDisplayString(NamespaceFormat),
             Location = classDecl.Identifier.GetLocation()
@@ -167,6 +170,48 @@ public sealed class CommandGenerator : IIncrementalGenerator
             return null;
 
         return model;
+    }
+
+    private static string BuildFullCommandPath(INamedTypeSymbol typeSymbol, string classCommandName, SymbolDisplayFormat format)
+    {
+        var segments = new List<string>();
+
+        // Walk up the ContainingType chain to collect ancestor [Command] names
+        var ancestor = typeSymbol.ContainingType;
+        while (ancestor is not null)
+        {
+            var ancestorCommandName = GetCommandName(ancestor, format);
+            if (ancestorCommandName is not null)
+                segments.Insert(0, ancestorCommandName);
+            ancestor = ancestor.ContainingType;
+        }
+
+        segments.Add(classCommandName);
+        return string.Join(" ", segments);
+    }
+
+    private static string? GetCommandName(INamedTypeSymbol typeSymbol, SymbolDisplayFormat format)
+    {
+        foreach (var attr in typeSymbol.GetAttributes())
+        {
+            if (attr.AttributeClass is null)
+                continue;
+
+            var attrName = attr.AttributeClass.ToDisplayString(format);
+
+            if (attrName == CommandAttributeFullName)
+            {
+                if (attr.ConstructorArguments.Length > 0 &&
+                    attr.ConstructorArguments[0].Value is string name)
+                {
+                    return name;
+                }
+
+                return null;
+            }
+        }
+
+        return null;
     }
 
     private static bool IsExcludedType(ITypeSymbol type, SymbolDisplayFormat format)

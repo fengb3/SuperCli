@@ -1,6 +1,9 @@
-﻿using SuperCli.Abstractions;
+﻿using SuperCli;
+using SuperCli.Abstractions;
 
-Console.WriteLine("Hello, World!");
+var builder = CliApplication.CreateBuilder();
+var app = builder.Build();
+return app.Run(args);
 
 [Command("your")]
 internal partial class YourCommand
@@ -60,6 +63,17 @@ internal partial class CalcCommand
     {
         Console.WriteLine($"{x} / {y} = {(double)x / y}");
     }
+    
+    [Command(("advanced"))]
+    internal partial class AdvancedCalcCommand
+    {
+        [Command("pow")]
+        public void Power(int x, int y)
+        {
+            Console.WriteLine($"{x} ^ {y} = {Math.Pow(x, y)}");
+        }
+    }
 
     private int Helper(int n) => n * 2;
+    
 }
