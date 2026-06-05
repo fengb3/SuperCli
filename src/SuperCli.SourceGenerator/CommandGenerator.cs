@@ -13,7 +13,7 @@ namespace SuperCli.SourceGenerator;
 [Generator]
 public sealed class CommandGenerator : IIncrementalGenerator
 {
-    private const string CommandAttributeFullName = "SuperCli.Abstractions.CommandAttribute";
+    private const string CommandAttributeFullName = "SuperCli.CommandAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -35,8 +35,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
         {
-            var source = CommandEmitter.EmitAll(models);
-            spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(source, Encoding.UTF8));
+            if (models.IsDefaultOrEmpty) return;
+
+            var runnerSource = CommandEmitter.EmitCommandRunner(models);
+            spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(runnerSource, Encoding.UTF8));
+
+            var builderSource = CommandEmitter.EmitBuilderOverride(models);
+            spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
         });
     }
 
@@ -220,7 +225,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         switch (fullName)
         {
             case "System.Threading.CancellationToken":
-            case "SuperCli.Abstractions.CommandExecuteContext":
+            case "SuperCli.CommandExecuteContext":
                 return true;
             default:
                 return false;

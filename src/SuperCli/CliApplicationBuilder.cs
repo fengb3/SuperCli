@@ -1,26 +1,23 @@
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
-using SuperCli.Abstractions;
 
 namespace SuperCli;
 
 public class CliApplicationBuilder
 {
-    public IServiceCollection Services { get; }
+    private static readonly List<Action<IServiceCollection>> _configureActions = [];
 
-    public CliApplicationBuilder()
+    public static void AddConfigure(Action<IServiceCollection> configure)
     {
-        Services = new ServiceCollection();
+        _configureActions.Add(configure);
     }
+
+    public IServiceCollection Services { get; } = new ServiceCollection();
 
     public CliApplication Build()
     {
-        var entryAssembly = Assembly.GetEntryAssembly()!;
-        var attr = entryAssembly.GetCustomAttribute<CommandRunnerTypeAttribute>();
-
-        if (attr is not null)
+        foreach (var action in _configureActions)
         {
-            Services.AddSingleton(typeof(ICommandRunner), attr.RunnerType);
+            action(Services);
         }
 
         return new CliApplication(Services.BuildServiceProvider());

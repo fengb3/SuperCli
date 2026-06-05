@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using SuperCli.Abstractions;
 
 namespace SuperCli;
 

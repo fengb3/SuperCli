@@ -1,5 +1,4 @@
 ﻿using SuperCli;
-using SuperCli.Abstractions;
 
 var builder = CliApplication.CreateBuilder();
 var app = builder.Build();
