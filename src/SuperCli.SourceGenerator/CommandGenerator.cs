@@ -43,6 +43,24 @@ public sealed class CommandGenerator : IIncrementalGenerator
             var builderSource = CommandEmitter.EmitBuilderOverride(models);
             spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
         });
+
+        // 为每个命令类生成扩展方法
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        {
+            if (models.IsDefaultOrEmpty) return;
+
+            var seenTypes = new HashSet<string>();
+            foreach (var m in models)
+            {
+                if (m is null) continue;
+                if (!seenTypes.Add(m.ContainingType)) continue;
+
+                var sanitizedTypeName = m.ContainingType.Replace('.', '_');
+                var hintName = $"GeneratedCommandExtensions_{sanitizedTypeName}.g.cs";
+                var source = CommandExtensionEmitter.EmitExtensionMethods(m);
+                spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
+            }
+        });
     }
 
     private static CommandClassModel? BuildCommandClassModel(GeneratorSyntaxContext context)

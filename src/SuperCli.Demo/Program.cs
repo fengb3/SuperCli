@@ -4,7 +4,41 @@ var builder = CliApplication.CreateBuilder();
 var app = builder.Build();
 return app.Run(args);
 
+public class LoggingFilter : ICommandFilter
+{
+    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, CancellationToken, Task> next, CancellationToken ct = default)
+    {
+        Console.WriteLine($"Executing command: {context.CommandName} with arguments: {string.Join(", ", context.Arguments)}");
+        await next(context, ct);
+        Console.WriteLine($"Finished executing command: {context.CommandName}");
+    }
+}
+
+public class ValidationFilter : ICommandFilter
+{
+    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, CancellationToken, Task> next, CancellationToken ct = default)
+    {
+        if (context.Arguments.Length == 0)
+        {
+            Console.WriteLine("No arguments provided. Command execution aborted.");
+            return;
+        }
+        await next(context, ct);
+    }
+}
+
+public class HappyFilter : ICommandFilter
+{
+    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, CancellationToken, Task> next, CancellationToken ct = default)
+    {
+        Console.WriteLine("I'm happy to execute this command!");
+        await next(context, ct);
+    }
+}
+
+
 [Command("your")]
+[CommandFilter<LoggingFilter>]
 internal partial class YourCommand
 {
 
@@ -12,6 +46,7 @@ internal partial class YourCommand
     /// do something
     /// </summary>
     [Command("do-your")]
+    [CommandFilter<ValidationFilter>, CommandFilter<HappyFilter>]
     public void Do(string gg)
     {
         Console.WriteLine($"hello there gg");
