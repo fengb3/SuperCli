@@ -1,0 +1,83 @@
+﻿using SuperCli.Attributes;
+
+namespace SuperCli.Demo;
+
+/// <summary>
+/// Provides basic arithmetic calculator commands (add, subtract, multiply, divide) with an advanced nested sub-command for exponentiation.
+/// </summary>
+[Command("calc")]
+internal partial class CalcCommand
+{
+    /// <summary>
+    /// Adds two integers together and prints the result to the console.
+    /// </summary>
+    /// <param name="x">The first operand (left-hand side of the addition).</param>
+    /// <param name="y">The second operand (right-hand side of the addition).</param>
+    [Command("add")]
+    public void Add(int x, int y)
+    {
+        Console.WriteLine($"{x} + {y} = {x + y}");
+    }
+
+    /// <summary>
+    /// Subtracts the second integer from the first and prints the result to the console.
+    /// </summary>
+    /// <param name="x">The minuend — the value to subtract from.</param>
+    /// <param name="y">The subtrahend — the value to subtract.</param>
+    [Command("sub")]
+    public void Subtract(int x, int y)
+    {
+        Console.WriteLine($"{x} - {y} = {x - y}");
+    }
+
+    /// <summary>
+    /// Multiplies two integers together and prints the product to the console.
+    /// </summary>
+    /// <param name="x">The first factor (multiplicand).</param>
+    /// <param name="y">The second factor (multiplier).</param>
+    [Command("mul")]
+    public void Multiply(int x, int y)
+    {
+        Console.WriteLine($"{x} * {y} = {x * y}");
+    }
+
+    /// <summary>
+    /// Divides the first integer by the second and prints the quotient as a double-precision result.
+    /// Beware: dividing by zero will produce <see cref="double.PositiveInfinity"/> or <see cref="double.NegativeInfinity"/>.
+    /// </summary>
+    /// <param name="x">The dividend — the number to be divided.</param>
+    /// <param name="y">The divisor — the number to divide by. Should not be zero for meaningful results.</param>
+    [Command("div")]
+    public void Divide(int x, int y)
+    {
+        Console.WriteLine($"{x} / {y} = {(double)x / y}");
+    }
+
+    /// <summary>
+    /// Provides advanced mathematical operations nested under the "calc advanced" command path.
+    /// </summary>
+    [Command(("advanced"))]
+    internal partial class AdvancedCalcCommand
+    {
+        /// <summary>
+        /// Raises an integer base to an integer exponent and prints the result to the console.
+        /// Uses <see cref="Math.Pow"/> internally, so results are computed as doubles.
+        /// </summary>
+        /// <param name="x">The base value to be raised to a power.</param>
+        /// <param name="y">The exponent indicating how many times the base is multiplied by itself.</param>
+        [Command("pow")]
+        public void Power(int x, int y)
+        {
+            Console.WriteLine($"{x} ^ {y} = {Math.Pow(x, y)}");
+        }
+    }
+
+    /// <summary>
+    /// A private utility that doubles the given integer.
+    /// Used internally for demonstration purposes within the calculator commands.
+    /// </summary>
+    /// <param name="n">The input value to double.</param>
+    /// <returns>The input value multiplied by two.</returns>
+    private int Helper(int n) => n * 2;
+
+}

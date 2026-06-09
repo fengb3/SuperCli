@@ -93,6 +93,11 @@ public sealed class ParameterModel
     /// </para>
     /// </summary>
     public bool IsReferenceType { get; set; }
+
+    /// <summary>
+    /// 参数的描述文本，来自 XML 文档注释中的 <c>&lt;param&gt;</c> 元素。
+    /// </summary>
+    public string Description { get; set; } = "";
 }
 
 /// <summary>
@@ -153,12 +158,26 @@ public sealed class CommandMethodModel
     public List<ParameterModel> Parameters { get; set; } = [];
 
     /// <summary>
+    /// 方法上的 <c>[CommandFilter]</c> 特性中声明的 filter 类型的完全限定名称列表。
+    /// <para>
+    /// 例如方法标记了 <c>[CommandFilter&lt;ValidationFilter, HappyFilter&gt;]</c>，
+    /// 则此列表包含 <c>["ValidationFilter", "HappyFilter"]</c> 的完全限定名。
+    /// </para>
+    /// </summary>
+    public List<string> Filters { get; set; } = [];
+
+    /// <summary>
     /// 该 <c>[Command]</c> 特性在源代码中的位置信息。
     /// <para>
     /// 用于在编译时生成诊断信息（如错误或警告）时，精确定位到源码位置，
     /// 使 IDE 能够在正确的行上显示错误提示。
     /// </para>
     /// </summary>
+    /// <summary>
+    /// 命令方法的摘要描述，来自 XML 文档注释中的 <c>&lt;summary&gt;</c> 元素。
+    /// </summary>
+    public string Summary { get; set; } = "";
+
     public Location? Location { get; set; }
 }
 
@@ -228,6 +247,21 @@ public sealed class CommandClassModel
     /// </para>
     /// </summary>
     public List<CommandMethodModel> Methods { get; set; } = [];
+
+    /// <summary>
+    /// 类上的 <c>[CommandFilter]</c> 特性中声明的 filter 类型的完全限定名称列表。
+    /// <para>
+    /// 例如类标记了 <c>[CommandFilter&lt;LoggingFilter&gt;]</c>，
+    /// 则此列表包含 <c>["LoggingFilter"]</c> 的完全限定名。
+    /// 类级 filter 会应用于该类中的所有命令方法。
+    /// </para>
+    /// </summary>
+    public List<string> ClassFilters { get; set; } = [];
+
+    /// <summary>
+    /// 命令类的摘要描述，来自 XML 文档注释中的 <c>&lt;summary&gt;</c> 元素。
+    /// </summary>
+    public string Summary { get; set; } = "";
 
     /// <summary>
     /// 类级别 <c>[Command]</c> 特性在源代码中的位置信息。

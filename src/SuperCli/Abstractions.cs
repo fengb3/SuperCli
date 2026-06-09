@@ -9,6 +9,8 @@ public class CommandExecuteContext
     public int CommandDepth { get; set; }
     
     public CancellationToken CancellationToken { get; set; }
+
+    public object? ParsedArgs { get; set; }
 }
 
 public interface ICommandFilter
@@ -19,11 +21,4 @@ public interface ICommandFilter
 public interface ICommandRunner
 {
     void Dispatch(IServiceProvider serviceProvider, string[] args, CancellationToken cancellationToken);
-}
-
-[Obsolete("No longer used. The source generator registers the command runner directly.", DiagnosticId = "SC001")]
-[AttributeUsage(AttributeTargets.Assembly)]
-public class CommandRunnerTypeAttribute(Type runnerType) : Attribute
-{
-    public Type RunnerType { get; } = runnerType;
 }

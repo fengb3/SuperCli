@@ -14,6 +14,7 @@ namespace SuperCli.SourceGenerator;
 public sealed class CommandGenerator : IIncrementalGenerator
 {
     private const string CommandAttributeFullName = "SuperCli.Attributes.CommandAttribute";
+    private const string CommandFilterAttributeFullName = "SuperCli.Attributes.CommandFilterAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -45,7 +46,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         //     spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
         // });
 
-        // 为每个命令类生成扩展方法
+        // 为所有命令类生成统一的扩展方法，放入单一静态类
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
         {
             if (models.IsDefaultOrEmpty)
@@ -61,27 +62,115 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 Location.None, models.Length.ToString()));
 
             var seenTypes = new HashSet<string>();
-            foreach (var m in models)
-            {
-                if (m is null) continue;
-                if (!seenTypes.Add(m.ContainingType)) continue;
+            var deduplicated = models
+                .Where(m => m is not null && seenTypes.Add(m.ContainingType))
+                .ToImmutableArray();
 
-                var sanitizedTypeName = m.ContainingType.Replace('.', '_');
-                var hintName = $"GeneratedCommandExtensions_{sanitizedTypeName}.g.cs";
-                try
-                {
-                    var source = CommandExtensionEmitter.EmitExtensionMethods(m);
-                    spc.ReportDiagnostic(Diagnostic.Create(
-                        new DiagnosticDescriptor("SCGEN004", "SourceGenerator Info", "Generated {0}, source length: {1}", "SuperCli", DiagnosticSeverity.Warning, true),
-                        Location.None, hintName, source.Length.ToString()));
-                    spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
-                }
-                catch (System.Exception ex)
-                {
-                    spc.ReportDiagnostic(Diagnostic.Create(
-                        new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                        Location.None, ex.ToString()));
-                }
+            try
+            {
+                var source = CommandExtensionEmitter.EmitAllExtensionMethods(deduplicated);
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN004", "SourceGenerator Info", "Generated CommandExtensions, source length: {0}", "SuperCli", DiagnosticSeverity.Warning, true),
+                    Location.None, source.Length.ToString()));
+                spc.AddSource("CommandExtensions.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
+            }
+        });
+
+        // 为所有命令方法生成 Args 类和 ParseArgsFilter
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        {
+            if (models.IsDefaultOrEmpty) return;
+
+            var seenTypes = new HashSet<string>();
+            var deduplicated = models
+                .Where(m => m is not null && seenTypes.Add(m.ContainingType))
+                .ToImmutableArray();
+
+            try
+            {
+                var source = CommandArgsEmitter.EmitAllArgsAndParseFilters(deduplicated);
+                spc.AddSource("CommandArgs.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
+            }
+        });
+
+        // 为所有命令方法生成 filter 调用链方法
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        {
+            if (models.IsDefaultOrEmpty) return;
+
+            var seenTypes = new HashSet<string>();
+            var deduplicated = models
+                .Where(m => m is not null && seenTypes.Add(m.ContainingType))
+                .ToImmutableArray();
+
+            try
+            {
+                var source = CommandFilterEmitter.EmitAllFilterMethods(deduplicated);
+                spc.AddSource("CommandFiltersPipelines.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
+            }
+        });
+
+        // 为所有命令生成路由分发方法
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        {
+            if (models.IsDefaultOrEmpty) return;
+
+            var seenTypes = new HashSet<string>();
+            var deduplicated = models
+                .Where(m => m is not null && seenTypes.Add(m.ContainingType))
+                .ToImmutableArray();
+
+            try
+            {
+                var source = CommandDispatchEmitter.EmitDispatchRunner(deduplicated);
+                spc.AddSource("CommandDispatch.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
+            }
+        });
+
+        // 为所有命令生成帮助文本方法
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        {
+            if (models.IsDefaultOrEmpty) return;
+
+            var seenTypes = new HashSet<string>();
+            var deduplicated = models
+                .Where(m => m is not null && seenTypes.Add(m.ContainingType))
+                .ToImmutableArray();
+
+            try
+            {
+                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated);
+                spc.AddSource("CommandHelp.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
             }
         });
     }
@@ -131,8 +220,12 @@ public sealed class CommandGenerator : IIncrementalGenerator
             FullClassCommandPath = BuildFullCommandPath(typeSymbol, classCommandName, FullyQualifiedFormat),
             ContainingType = typeSymbol.ToDisplayString(FullyQualifiedFormat),
             ContainingNamespace = typeSymbol.ContainingNamespace.ToDisplayString(NamespaceFormat),
+            Summary = ExtractSummaryFromSyntax(classDecl),
             Location = classDecl.Identifier.GetLocation()
         };
+
+        // 收集类级 [CommandFilter] 的泛型参数
+        CollectFilterTypes(typeSymbol.GetAttributes(), model.ClassFilters, FullyQualifiedFormat);
 
         // Iterate methods, find those with [Command]
         var methodNameOverloadIndex = new Dictionary<string, int>();
@@ -182,8 +275,24 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 CommandName = methodCommandName,
                 MethodName = method.Name,
                 ContainingType = model.ContainingType,
+                Summary = "",
                 Location = method.Locations.FirstOrDefault()
             };
+
+            // 从方法语法节点提取 XML 文档
+            var methodDecl = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as MethodDeclarationSyntax;
+            if (methodDecl is not null)
+            {
+                methodModel.Summary = ExtractSummaryFromSyntax(methodDecl);
+            }
+
+            // 提取参数描述
+            var paramDocs = methodDecl is not null
+                ? ExtractParamDocsFromSyntax(methodDecl)
+                : new Dictionary<string, string>();
+
+            // 收集方法级 [CommandFilter] 的泛型参数
+            CollectFilterTypes(method.GetAttributes(), methodModel.Filters, FullyQualifiedFormat);
 
             // Build parameter models
             foreach (var param in method.Parameters)
@@ -212,7 +321,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
                     DefaultValueExpr = defaultValueExpr,
                     IsFlag = isFlag,
                     IsExcluded = isExcluded,
-                    IsReferenceType = paramType.IsReferenceType
+                    IsReferenceType = paramType.IsReferenceType,
+                    Description = paramDocs.TryGetValue(param.Name, out var desc) ? desc : ""
                 });
             }
 
@@ -312,5 +422,179 @@ public sealed class CommandGenerator : IIncrementalGenerator
         if (value.GetType().IsEnum)
             return $"{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{value}";
         return value.ToString();
+    }
+
+    /// <summary>
+    /// 从一组 attribute 中提取 <c>[CommandFilter&lt;T1, T2, ...&gt;]</c> 的所有泛型参数类型，
+    /// 将其完全限定名称添加到 <paramref name="filterList"/> 中。
+    /// </summary>
+    private static void CollectFilterTypes(
+        ImmutableArray<AttributeData> attributes,
+        List<string> filterList,
+        SymbolDisplayFormat format)
+    {
+        foreach (var attr in attributes)
+        {
+            if (attr.AttributeClass is null)
+                continue;
+
+            var attrName = attr.AttributeClass.ToDisplayString(format);
+
+            // 匹配 SuperCli.Attributes.CommandFilterAttribute<T1, ...>
+            if (!attrName.StartsWith(CommandFilterAttributeFullName))
+                continue;
+
+            // 提取所有泛型参数类型
+            foreach (var typeArg in attr.AttributeClass.TypeArguments)
+            {
+                filterList.Add(typeArg.ToDisplayString(format));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 从语法节点的 leading trivia 中提取 <c>&lt;summary&gt;</c> 文本。
+    /// 直接解析原始 trivia 文本，避免依赖 DocumentationMode。
+    /// </summary>
+    private static string ExtractSummaryFromSyntax(SyntaxNode node)
+    {
+        var lines = CollectDocCommentLines(node);
+        return ExtractXmlElement(lines, "summary");
+    }
+
+    /// <summary>
+    /// 从方法语法节点的 XML 文档注释中提取所有 <c>&lt;param name="..."&gt;</c> 的描述。
+    /// </summary>
+    private static Dictionary<string, string> ExtractParamDocsFromSyntax(MethodDeclarationSyntax methodDecl)
+    {
+        var result = new Dictionary<string, string>();
+        var lines = CollectDocCommentLines(methodDecl);
+
+        // 查找所有 <param name="...">...</param> 块
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (!line.StartsWith("<param")) continue;
+
+            // 提取 name 属性值
+            var nameStart = line.IndexOf("name=\"");
+            if (nameStart < 0) continue;
+            nameStart += 6; // "name=\""
+            var nameEnd = line.IndexOf('"', nameStart);
+            if (nameEnd < 0) continue;
+            var paramName = line.Substring(nameStart, nameEnd - nameStart);
+
+            // 提取内容：可能在同一行或跨多行
+            var contentStart = line.IndexOf('>');
+            if (contentStart < 0) continue;
+            var contentAfterOpen = line.Substring(contentStart + 1);
+
+            var contentLines = new List<string>();
+            if (contentAfterOpen.Contains("</param>"))
+            {
+                // 单行：<param name="x">desc</param>
+                var closeIdx = contentAfterOpen.IndexOf("</param>");
+                contentLines.Add(contentAfterOpen.Substring(0, closeIdx).Trim());
+            }
+            else
+            {
+                // 多行
+                var firstPart = contentAfterOpen.Trim();
+                if (firstPart.Length > 0) contentLines.Add(firstPart);
+                for (int j = i + 1; j < lines.Count; j++)
+                {
+                    if (lines[j].Contains("</param>"))
+                    {
+                        var beforeClose = lines[j].Substring(0, lines[j].IndexOf("</param>")).Trim();
+                        if (beforeClose.Length > 0) contentLines.Add(beforeClose);
+                        break;
+                    }
+                    var trimmed = lines[j].Trim();
+                    if (trimmed.Length > 0) contentLines.Add(trimmed);
+                }
+            }
+
+            result[paramName] = string.Join(" ", contentLines);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 收集语法节点前所有 /// 注释行的纯文本内容（去除 /// 前缀和首尾空白）。
+    /// 同时检查 SingleLineDocumentationCommentTrivia 和 SingleLineCommentTrivia 以兼容不同 DocumentationMode。
+    /// </summary>
+    private static List<string> CollectDocCommentLines(SyntaxNode node)
+    {
+        var result = new List<string>();
+
+        foreach (var trivia in node.GetLeadingTrivia())
+        {
+            // 兼容 DocumentationMode.Parse（结构化 trivia）和 DocumentationMode.None（普通注释）
+            if (!trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia) &&
+                !trivia.IsKind(SyntaxKind.SingleLineCommentTrivia))
+                continue;
+
+            var fullText = trivia.ToFullString();
+            foreach (var rawLine in fullText.Split(new[] { "\r\n", "\r", "\n" }, System.StringSplitOptions.None))
+            {
+                var trimmed = rawLine.TrimStart();
+                if (!trimmed.StartsWith("///")) continue;
+                var content = trimmed.Substring(3).Trim();
+                result.Add(content);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 从已收集的文档注释行中提取指定 XML 元素的文本内容。
+    /// </summary>
+    private static string ExtractXmlElement(List<string> lines, string tagName)
+    {
+        var openTag = $"<{tagName}>";
+        var closeTag = $"</{tagName}>";
+        var contentLines = new List<string>();
+        var inElement = false;
+
+        foreach (var line in lines)
+        {
+            if (!inElement)
+            {
+                var openIdx = line.IndexOf(openTag, System.StringComparison.Ordinal);
+                if (openIdx < 0) continue;
+
+                inElement = true;
+                var afterOpen = line.Substring(openIdx + openTag.Length);
+
+                // 检查是否在同一行关闭
+                var closeIdx = afterOpen.IndexOf(closeTag, System.StringComparison.Ordinal);
+                if (closeIdx >= 0)
+                {
+                    var text = afterOpen.Substring(0, closeIdx).Trim();
+                    if (text.Length > 0) contentLines.Add(text);
+                    break;
+                }
+
+                var remaining = afterOpen.Trim();
+                if (remaining.Length > 0) contentLines.Add(remaining);
+            }
+            else
+            {
+                var closeIdx = line.IndexOf(closeTag, System.StringComparison.Ordinal);
+                if (closeIdx >= 0)
+                {
+                    var beforeClose = line.Substring(0, closeIdx).Trim();
+                    if (beforeClose.Length > 0) contentLines.Add(beforeClose);
+                    break;
+                }
+
+                var trimmed = line.Trim();
+                if (trimmed.Length > 0) contentLines.Add(trimmed);
+            }
+        }
+
+        return string.Join(" ", contentLines);
     }
 }
