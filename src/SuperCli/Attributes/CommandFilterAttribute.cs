@@ -1,4 +1,4 @@
-﻿namespace SuperCli;
+﻿namespace SuperCli.Attributes;
 
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
 public class CommandFilterAttribute<T> : Attribute where T : ICommandFilter;

@@ -13,7 +13,7 @@ namespace SuperCli.SourceGenerator;
 [Generator]
 public sealed class CommandGenerator : IIncrementalGenerator
 {
-    private const string CommandAttributeFullName = "SuperCli.CommandAttribute";
+    private const string CommandAttributeFullName = "SuperCli.Attributes.CommandAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -33,21 +33,32 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         var allCommandClasses = commandClasses.Collect();
 
-        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
-        {
-            if (models.IsDefaultOrEmpty) return;
-
-            var runnerSource = CommandEmitter.EmitCommandRunner(models);
-            spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(runnerSource, Encoding.UTF8));
-
-            var builderSource = CommandEmitter.EmitBuilderOverride(models);
-            spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
-        });
+        // decrepated
+        // context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        // {
+        //     if (models.IsDefaultOrEmpty) return;
+        //
+        //     var runnerSource = CommandEmitter.EmitCommandRunner(models);
+        //     spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(runnerSource, Encoding.UTF8));
+        //
+        //     var builderSource = CommandEmitter.EmitBuilderOverride(models);
+        //     spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
+        // });
 
         // 为每个命令类生成扩展方法
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
         {
-            if (models.IsDefaultOrEmpty) return;
+            if (models.IsDefaultOrEmpty)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN002", "SourceGenerator Info", "No command classes found. Models count: {0}", "SuperCli", DiagnosticSeverity.Warning, true),
+                    Location.None, models.Length.ToString()));
+                return;
+            }
+
+            spc.ReportDiagnostic(Diagnostic.Create(
+                new DiagnosticDescriptor("SCGEN003", "SourceGenerator Info", "Found {0} command class models", "SuperCli", DiagnosticSeverity.Warning, true),
+                Location.None, models.Length.ToString()));
 
             var seenTypes = new HashSet<string>();
             foreach (var m in models)
@@ -57,8 +68,20 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
                 var sanitizedTypeName = m.ContainingType.Replace('.', '_');
                 var hintName = $"GeneratedCommandExtensions_{sanitizedTypeName}.g.cs";
-                var source = CommandExtensionEmitter.EmitExtensionMethods(m);
-                spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
+                try
+                {
+                    var source = CommandExtensionEmitter.EmitExtensionMethods(m);
+                    spc.ReportDiagnostic(Diagnostic.Create(
+                        new DiagnosticDescriptor("SCGEN004", "SourceGenerator Info", "Generated {0}, source length: {1}", "SuperCli", DiagnosticSeverity.Warning, true),
+                        Location.None, hintName, source.Length.ToString()));
+                    spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
+                }
+                catch (System.Exception ex)
+                {
+                    spc.ReportDiagnostic(Diagnostic.Create(
+                        new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                        Location.None, ex.ToString()));
+                }
             }
         });
     }
@@ -112,6 +135,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         };
 
         // Iterate methods, find those with [Command]
+        var methodNameOverloadIndex = new Dictionary<string, int>();
         foreach (var member in typeSymbol.GetMembers())
         {
             if (member is not IMethodSymbol method)
@@ -147,8 +171,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
             if (methodCommandName is null)
                 continue;
 
+            // 计算重载索引
+            if (!methodNameOverloadIndex.TryGetValue(method.Name, out var overloadIndex))
+                overloadIndex = 0;
+            methodNameOverloadIndex[method.Name] = overloadIndex + 1;
+
             var methodModel = new CommandMethodModel
             {
+                Id = $"{model.ContainingNamespace}_{model.ContainingType}_{method.Name}_{overloadIndex}",
                 CommandName = methodCommandName,
                 MethodName = method.Name,
                 ContainingType = model.ContainingType,

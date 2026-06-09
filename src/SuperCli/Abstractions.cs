@@ -5,13 +5,15 @@ public class CommandExecuteContext
     public string CommandName { get; set; }
 
     public string[] Arguments { get; set; }
+    
+    public int CommandDepth { get; set; }
+    
+    public CancellationToken CancellationToken { get; set; }
 }
-
-public class ArgumentParseException(string message) : Exception(message);
 
 public interface ICommandFilter
 {
-    public Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, CancellationToken, Task> next, CancellationToken ct = default);
+    public Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, Task> next);
 }
 
 public interface ICommandRunner

@@ -106,6 +106,16 @@ public sealed class ParameterModel
 public sealed class CommandMethodModel
 {
     /// <summary>
+    /// 命令的唯一标识符，格式为 <c>{命名空间}_{类全称}_{方法名}_{重载索引}</c>。
+    /// <para>
+    /// 由源生成器在分析阶段生成，用于后续逻辑中防止重复注册。
+    /// 重载索引从 0 开始，同一类中同名方法按出现顺序递增。
+    /// 例如 <c>"MyApp.CalcCommand.Add.0"</c>。
+    /// </para>
+    /// </summary>
+    public string Id { get; set; } = "";
+
+    /// <summary>
     /// 命令的名称，来自 <c>[Command("name")]</c> 特性参数。
     /// <para>
     /// 这是用户在 CLI 中输入的子命令名称。
