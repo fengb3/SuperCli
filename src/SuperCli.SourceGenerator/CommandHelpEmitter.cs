@@ -3,7 +3,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Fengb3.EasyCodeBuilder.Csharp;
-using Fengb3.EasyCodeBuilder.Csharp.OptionConfigurations;
 
 namespace SuperCli.SourceGenerator;
 
@@ -11,8 +10,9 @@ namespace SuperCli.SourceGenerator;
 /// 为所有命令生成帮助文本。
 /// <para>
 /// 构建与 <see cref="CommandDispatchEmitter"/> 相同的命令前缀树，
-/// 为每个节点（分支 + 叶子）生成一个返回帮助字符串的静态方法。
+/// 为每个节点（分支 + 叶子）生成一个 <c>public const string</c> 字段。
 /// 分支节点输出类摘要和子命令列表；叶子节点输出方法摘要和参数说明。
+/// 使用 raw string literal 以避免双引号转义。
 /// </para>
 /// </summary>
 public static class CommandHelpEmitter
@@ -34,6 +34,9 @@ public static class CommandHelpEmitter
 
         /// <summary>完整命令路径，例如 "calc add"。</summary>
         public string FullCommandName { get; set; } = "";
+
+        /// <summary>叶子节点的示例文本。</summary>
+        public string Example { get; set; } = "";
     }
 
     public static string EmitAllHelpMethods(ImmutableArray<CommandClassModel?> models)
@@ -54,6 +57,9 @@ public static class CommandHelpEmitter
                    .WithKeyword("internal")
                    .WithKeyword("static")
                    .WithKeyword("partial");
+
+                // Emit root-level help (no command prefix)
+                EmitRootHelpField(cls, root);
 
                 foreach (var child in root.Children.Values)
                 {
@@ -87,8 +93,9 @@ public static class CommandHelpEmitter
                 current = child;
             }
 
-            // 最内层的类节点存摘要
+            // 最内层的类节点存摘要和示例
             current.ClassSummary = model.Summary;
+            current.Example = model.Example;
 
             foreach (var method in model.Methods)
             {
@@ -112,6 +119,7 @@ public static class CommandHelpEmitter
                 current.MethodSummary = method.Summary;
                 current.Parameters = method.Parameters.Where(p => !p.IsExcluded).ToList();
                 current.FullCommandName = fullCommandPath;
+                current.Example = method.Example;
             }
         }
 
@@ -120,7 +128,7 @@ public static class CommandHelpEmitter
 
     private static void EmitHelpMethodsRecursive(TypeOption cls, HelpNode node, string pathLabel)
     {
-        cls.Method(m => EmitHelpMethod(m, node, pathLabel));
+        EmitHelpField(cls, node, pathLabel);
 
         foreach (var child in node.Children.Values)
         {
@@ -128,123 +136,270 @@ public static class CommandHelpEmitter
         }
     }
 
-    private static void EmitHelpMethod(MethodOption m, HelpNode node, string pathLabel)
+    private static void EmitRootHelpField(TypeOption cls, HelpNode root)
     {
-        var methodName = ToMethodName(pathLabel);
         var sb = new StringBuilder();
 
-        // 命令标题
+        // Usage section — root has no command prefix
+        sb.AppendLine("Usage:");
+        sb.AppendLine("  [command] [options]");
+
+        // Commands section — list all top-level commands
+        if (root.Children.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Commands:");
+
+            int maxNameWidth = 0;
+            var childLines = new List<(string name, string summary)>();
+            foreach (var child in root.Children.Values)
+            {
+                var name = $"  {child.Segment}";
+                var summary = child.SanitizedMethodId is not null
+                    ? child.MethodSummary
+                    : child.ClassSummary;
+                if (name.Length > maxNameWidth)
+                    maxNameWidth = name.Length;
+                childLines.Add((name, summary));
+            }
+
+            foreach (var (name, summary) in childLines)
+            {
+                if (!string.IsNullOrWhiteSpace(summary))
+                {
+                    var padding = new string(' ', maxNameWidth - name.Length + 2);
+                    sb.AppendLine($"{name}{padding}{summary}");
+                }
+                else
+                {
+                    sb.AppendLine(name);
+                }
+            }
+        }
+
+        // Options section
+        sb.AppendLine();
+        sb.AppendLine("Options:");
+        sb.AppendLine("  -?, -h, --help  Show help and usage information");
+
+        // Examples section — collect from all descendant leaf nodes
+        var examples = CollectDirectChildrenExamples(root);
+        AppendExamplesSection(sb, examples);
+
+        var helpText = sb.ToString().TrimEnd('\r', '\n');
+        var initializer = $"\"\"\"\n{helpText}\n\"\"\"";
+
+        cls.Field(f =>
+        {
+            f.WithName("Help_Text")
+             .WithType("string")
+             .WithKeyword("public")
+             .WithKeyword("const")
+             .WithInitializer(initializer);
+        });
+    }
+
+    private static void EmitHelpField(TypeOption cls, HelpNode node, string pathLabel)
+    {
+        var fieldName = $"Help_Text_{ToMethodName(pathLabel)}";
+        var helpText = BuildHelpText(node, pathLabel);
+
+        // 使用 raw string literal，无需转义双引号
+        var initializer = $"\"\"\"\n{helpText}\n\"\"\"";
+
+        cls.Field(f =>
+        {
+            f.WithName(fieldName)
+             .WithType("string")
+             .WithKeyword("public")
+             .WithKeyword("const")
+             .WithInitializer(initializer);
+        });
+    }
+
+    private static string BuildHelpText(HelpNode node, string pathLabel)
+    {
+        var sb = new StringBuilder();
+
         if (node.SanitizedMethodId is not null)
         {
             // 叶子节点：方法帮助
-            var fullCommand = node.FullCommandName;
-            sb.AppendLine($"Usage: {fullCommand}");
-
-            if (!string.IsNullOrWhiteSpace(node.MethodSummary))
-            {
-                sb.AppendLine();
-                sb.AppendLine(node.MethodSummary);
-            }
-
-            if (node.Parameters.Count > 0)
-            {
-                sb.AppendLine();
-                sb.AppendLine("Arguments:");
-
-                // 计算参数名最大宽度用于对齐
-                int maxNameWidth = 0;
-                var paramLines = new List<(string label, string desc, string extra)>();
-                foreach (var param in node.Parameters)
-                {
-                    var label = param.IsFlag
-                        ? $"  --{param.KebabName}"
-                        : $"  --{param.KebabName} <{param.Name}>";
-                    var desc = param.Description;
-                    var extra = "";
-                    if (param.IsRequired)
-                        extra = "(required)";
-                    else if (param.DefaultValueExpr is not null)
-                        extra = $"(default: {param.DefaultValueExpr})";
-
-                    if (label.Length > maxNameWidth)
-                        maxNameWidth = label.Length;
-
-                    paramLines.Add((label, desc, extra));
-                }
-
-                foreach (var (label, desc, extra) in paramLines)
-                {
-                    if (!string.IsNullOrWhiteSpace(desc) || !string.IsNullOrWhiteSpace(extra))
-                    {
-                        var padding = new string(' ', maxNameWidth - label.Length + 2);
-                        var parts = new List<string>();
-                        if (!string.IsNullOrWhiteSpace(desc)) parts.Add(desc);
-                        if (!string.IsNullOrWhiteSpace(extra)) parts.Add(extra);
-                        sb.AppendLine($"{label}{padding}{string.Join(" ", parts)}");
-                    }
-                    else
-                    {
-                        sb.AppendLine(label);
-                    }
-                }
-            }
+            AppendLeafHelp(sb, node);
         }
         else
         {
             // 分支节点：类帮助
             // pathLabel 用下划线连接命令段（如 "calc_advanced"），还原为空格即为完整命令路径
             var commandPath = pathLabel.Replace('_', ' ');
-            sb.AppendLine($"Usage: {commandPath}");
+            AppendBranchHelp(sb, node, commandPath);
+        }
 
-            if (!string.IsNullOrWhiteSpace(node.ClassSummary))
+        return sb.ToString().TrimEnd('\r', '\n');
+    }
+
+    private static void AppendLeafHelp(StringBuilder sb, HelpNode node)
+    {
+        var fullCommand = node.FullCommandName;
+
+        // Description section
+        if (!string.IsNullOrWhiteSpace(node.MethodSummary))
+        {
+            sb.AppendLine("Description:");
+            sb.AppendLine($"  {node.MethodSummary}");
+            sb.AppendLine();
+        }
+
+        // Usage section
+        sb.AppendLine("Usage:");
+        sb.AppendLine($"  {fullCommand} [options]");
+
+        // Options section
+        if (node.Parameters.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Options:");
+
+            int maxNameWidth = 0;
+            var paramLines = new List<(string label, string desc, string extra)>();
+            foreach (var param in node.Parameters)
             {
-                sb.AppendLine();
-                sb.AppendLine(node.ClassSummary);
+                var label = param.IsFlag
+                    ? $"  --{param.KebabName}"
+                    : $"  --{param.KebabName} <{param.Name}>";
+                var desc = param.Description;
+                var extra = "";
+                if (param.IsRequired)
+                    extra = "(required)";
+                else if (param.DefaultValueExpr is not null)
+                    extra = $"(default: {param.DefaultValueExpr})";
+
+                if (label.Length > maxNameWidth)
+                    maxNameWidth = label.Length;
+
+                paramLines.Add((label, desc, extra));
             }
 
-            if (node.Children.Count > 0)
+            // Account for the help line width
+            var helpLabel = "  -?, -h, --help";
+            if (helpLabel.Length > maxNameWidth)
+                maxNameWidth = helpLabel.Length;
+
+            foreach (var (label, desc, extra) in paramLines)
             {
-                sb.AppendLine();
-                sb.AppendLine("Commands:");
+                var padding = new string(' ', maxNameWidth - label.Length + 2);
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(desc)) parts.Add(desc);
+                if (!string.IsNullOrWhiteSpace(extra)) parts.Add(extra);
+                sb.AppendLine($"{label}{padding}{string.Join(" ", parts)}");
+            }
 
-                int maxNameWidth = 0;
-                var childLines = new List<(string name, string summary)>();
-                foreach (var child in node.Children.Values)
+            // Always append the help option line
+            var helpPadding = new string(' ', maxNameWidth - helpLabel.Length + 2);
+            sb.AppendLine($"{helpLabel}{helpPadding}Show help and usage information");
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.AppendLine("Options:");
+            sb.AppendLine("  -?, -h, --help  Show help and usage information");
+        }
+
+        // Examples section
+        if (!string.IsNullOrWhiteSpace(node.Example))
+        {
+            AppendExamplesSection(sb, [node.Example]);
+        }
+    }
+
+    private static void AppendBranchHelp(StringBuilder sb, HelpNode node, string commandPath)
+    {
+        // Description section
+        if (!string.IsNullOrWhiteSpace(node.ClassSummary))
+        {
+            sb.AppendLine("Description:");
+            sb.AppendLine($"  {node.ClassSummary}");
+            sb.AppendLine();
+        }
+
+        // Usage section
+        sb.AppendLine("Usage:");
+        sb.AppendLine($"  {commandPath} [command] [options]");
+
+        // Commands section
+        if (node.Children.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Commands:");
+
+            int maxNameWidth = 0;
+            var childLines = new List<(string name, string summary)>();
+            foreach (var child in node.Children.Values)
+            {
+                var name = $"  {child.Segment}";
+                var summary = child.SanitizedMethodId is not null
+                    ? child.MethodSummary
+                    : child.ClassSummary;
+                if (name.Length > maxNameWidth)
+                    maxNameWidth = name.Length;
+                childLines.Add((name, summary));
+            }
+
+            foreach (var (name, summary) in childLines)
+            {
+                if (!string.IsNullOrWhiteSpace(summary))
                 {
-                    var name = $"  {child.Segment}";
-                    var summary = child.SanitizedMethodId is not null
-                        ? child.MethodSummary
-                        : child.ClassSummary;
-                    if (name.Length > maxNameWidth)
-                        maxNameWidth = name.Length;
-                    childLines.Add((name, summary));
+                    var padding = new string(' ', maxNameWidth - name.Length + 2);
+                    sb.AppendLine($"{name}{padding}{summary}");
                 }
-
-                foreach (var (name, summary) in childLines)
+                else
                 {
-                    if (!string.IsNullOrWhiteSpace(summary))
-                    {
-                        var padding = new string(' ', maxNameWidth - name.Length + 2);
-                        sb.AppendLine($"{name}{padding}{summary}");
-                    }
-                    else
-                    {
-                        sb.AppendLine(name);
-                    }
+                    sb.AppendLine(name);
                 }
             }
         }
 
-        m.WithName($"Help_{methodName}")
-         .WithReturnType("string")
-         .WithKeyword("public")
-         .WithKeyword("static");
+        // Options section (always show help option for branch nodes)
+        sb.AppendLine();
+        sb.AppendLine("Options:");
+        sb.AppendLine("  -?, -h, --help  Show help and usage information");
 
-        // 使用逐字字符串，转义双引号
-        var helpText = sb.ToString().TrimEnd('\r', '\n');
-        var escaped = helpText.Replace("\"", "\"\"");
-        m.AppendLine($"return @\"{escaped}\";");
+        // Examples section — collect from all descendant leaf nodes
+        var examples = CollectDirectChildrenExamples(node);
+        AppendExamplesSection(sb, examples);
     }
 
     private static string ToMethodName(string path) => path.Replace('-', '_').Replace(' ', '_');
+
+    /// <summary>
+    /// 收集直接子节点中带 example 的项，返回示例文本列表。
+    /// 只看一层，不递归。
+    /// </summary>
+    private static List<string> CollectDirectChildrenExamples(HelpNode node)
+    {
+        var results = new List<string>();
+
+        foreach (var child in node.Children.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(child.Example))
+                results.Add(child.Example);
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// 追加 Examples section，每条示例原文缩进显示。
+    /// </summary>
+    private static void AppendExamplesSection(StringBuilder sb, List<string> examples)
+    {
+        if (examples.Count == 0) return;
+
+        sb.AppendLine();
+        sb.AppendLine("Examples:");
+
+        foreach (var example in examples)
+        {
+            sb.AppendLine($"  {example}");
+        }
+    }
 }

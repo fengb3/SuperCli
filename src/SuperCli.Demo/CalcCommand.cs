@@ -13,6 +13,7 @@ internal partial class CalcCommand
     /// </summary>
     /// <param name="x">The first operand (left-hand side of the addition).</param>
     /// <param name="y">The second operand (right-hand side of the addition).</param>
+    /// <example>calc add --x 1 --y 2</example>
     [Command("add")]
     public void Add(int x, int y)
     {
@@ -65,6 +66,7 @@ internal partial class CalcCommand
         /// </summary>
         /// <param name="x">The base value to be raised to a power.</param>
         /// <param name="y">The exponent indicating how many times the base is multiplied by itself.</param>
+        /// <example>calc advanced pow --x 2 --y 10</example>
         [Command("pow")]
         public void Power(int x, int y)
         {

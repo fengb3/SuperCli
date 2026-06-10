@@ -75,6 +75,9 @@ public static class CommandDispatchEmitter
                 {
                     EmitDispatchMethodsRecursive(cls, child, child.Segment);
                 }
+
+                // 辅助方法
+                EmitHelperMethod(cls);
             });
         });
 
@@ -137,20 +140,44 @@ public static class CommandDispatchEmitter
          .WithKeyword("public")
          .WithKeyword("static");
 
-        m.AppendLine("if (args.Length == 0) return;");
-        m.AppendLine();
-        m.AppendLine("switch (args[0])");
-        m.AppendLine("{");
-
-        foreach (var child in root.Children)
+        // 无参数 → 显示根帮助
+        m.If(i =>
         {
-            var methodName = ToMethodName(child.Key);
-            m.AppendLine($"    case \"{child.Key}\":");
-            m.AppendLine($"        Dispatch_{methodName}(sp, args, ct);");
-            m.AppendLine("        break;");
-        }
+            i.Condition = "args.Length == 0";
+            i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
+            i.AppendLine("return;");
+        });
+        m.AppendLine();
 
-        m.AppendLine("}");
+        // 根级 help flag（仅检查 args[0]）
+        m.If(i =>
+        {
+            i.Condition = "args[0] == \"-h\" || args[0] == \"--help\" || args[0] == \"-?\"";
+            i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
+            i.AppendLine("return;");
+        });
+        m.AppendLine();
+
+        m.Switch(s =>
+        {
+            s.WithExpression("args[0]");
+
+            foreach (var child in root.Children)
+            {
+                var methodName = ToMethodName(child.Key);
+                s.Case(c =>
+                {
+                    c.Value = $"\"{child.Key}\"";
+                    c.AppendLine($"Dispatch_{methodName}(sp, args, ct);");
+                    c.AppendLine("return;");
+                });
+            }
+        });
+
+        // 未匹配任何命令 → 错误 + 根帮助
+        m.AppendLine("Console.Error.WriteLine($\"Unknown command: {args[0]}\");");
+        m.AppendLine("Console.WriteLine();");
+        m.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
     }
 
     /// <summary>
@@ -173,11 +200,13 @@ public static class CommandDispatchEmitter
 
     /// <summary>
     /// 生成单个路由方法。分支节点生成嵌套 switch，叶子节点生成 context 创建和调用。
+    /// 包含 help flag 检测和未知命令错误提示。
     /// </summary>
     private static void EmitDispatchMethod(MethodOption m, DispatchNode node, string pathLabel)
     {
         var methodName = ToMethodName(pathLabel);
         var argIndex = node.Depth + 1;
+        var helpField = $"CommandHelp.Help_Text_{methodName}";
 
         m.WithName($"Dispatch_{methodName}")
          .WithReturnType("void")
@@ -188,47 +217,100 @@ public static class CommandDispatchEmitter
          .WithKeyword("private")
          .WithKeyword("static");
 
-        m.AppendLine($"if (args.Length < {argIndex + 1}) return;");
-        m.AppendLine();
-        m.AppendLine($"switch (args[{argIndex}])");
-        m.AppendLine("{");
-
-        foreach (var child in node.Children)
+        // 参数不足 → 显示此层帮助
+        m.If(i =>
         {
-            if (child.Value.SanitizedMethodId is not null)
-            {
-                // 叶子节点：创建 context，调用 LoadFiltersAndCall
-                var leaf = child.Value;
-                var sanitizedId = leaf.SanitizedMethodId!;
+            i.Condition = $"args.Length < {argIndex + 1}";
+            i.AppendLine($"Console.WriteLine({helpField});");
+            i.AppendLine("return;");
+        });
+        m.AppendLine();
 
-                m.AppendLine($"    case \"{child.Key}\":");
-                m.AppendLine("    {");
-                m.AppendLine("        var context = new CommandExecuteContext");
-                m.AppendLine("        {");
-                m.AppendLine($"            CommandName = \"{leaf.FullCommandName}\",");
-                m.AppendLine("            Arguments = args,");
-                m.AppendLine($"            CommandDepth = {leaf.Depth + 1},");
-                m.AppendLine("            CancellationToken = ct");
-                m.AppendLine("        };");
-                m.AppendLine($"        CommandFiltersPipelines.LoadFiltersAndCall_{sanitizedId}(sp, context).GetAwaiter().GetResult();");
-                m.AppendLine("        break;");
-                m.AppendLine("    }");
-            }
-            else
-            {
-                // 分支节点：调用下一层 Dispatch_ 方法
-                var childMethodName = ToMethodName($"{pathLabel}_{child.Key}");
-                m.AppendLine($"    case \"{child.Key}\":");
-                m.AppendLine($"        Dispatch_{childMethodName}(sp, args, ct);");
-                m.AppendLine("        break;");
-            }
-        }
+        // 当前位置 help flag（仅检查 args[argIndex]）→ 显示此层帮助
+        m.If(i =>
+        {
+            i.Condition = $"args[{argIndex}] == \"-h\" || args[{argIndex}] == \"--help\" || args[{argIndex}] == \"-?\"";
+            i.AppendLine($"Console.WriteLine({helpField});");
+            i.AppendLine("return;");
+        });
+        m.AppendLine();
 
-        m.AppendLine("}");
+        m.Switch(s =>
+        {
+            s.WithExpression($"args[{argIndex}]");
+
+            foreach (var child in node.Children)
+            {
+                if (child.Value.SanitizedMethodId is not null)
+                {
+                    // 叶子节点：检查 help flag，然后执行命令
+                    var leaf = child.Value;
+                    var sanitizedId = leaf.SanitizedMethodId!;
+                    var leafHelpField = $"CommandHelp.Help_Text_{ToMethodName($"{pathLabel}_{child.Key}")}";
+                    var checkIndex = argIndex + 1;
+                    s.Case(c =>
+                    {
+                        c.Value = $"\"{child.Key}\"";
+                        c.AppendLine($"if (HasHelpFlag(args, {checkIndex}))");
+                        c.AppendLine("{");
+                        c.AppendLine($"    Console.WriteLine({leafHelpField});");
+                        c.AppendLine("    return;");
+                        c.AppendLine("}");
+                        c.AppendLine("var context = new CommandExecuteContext");
+                        c.AppendLine("{");
+                        c.AppendLine($"    CommandName = \"{leaf.FullCommandName}\",");
+                        c.AppendLine("    Arguments = args,");
+                        c.AppendLine($"    CommandDepth = {leaf.Depth + 1},");
+                        c.AppendLine("    CancellationToken = ct");
+                        c.AppendLine("};");
+                        c.AppendLine($"CommandFiltersPipelines.LoadFiltersAndCall_{sanitizedId}(sp, context).GetAwaiter().GetResult();");
+                        c.AppendLine("return;");
+                    });
+                }
+                else
+                {
+                    // 分支节点：调用下一层 Dispatch_ 方法
+                    var childMethodName = ToMethodName($"{pathLabel}_{child.Key}");
+                    s.Case(c =>
+                    {
+                        c.Value = $"\"{child.Key}\"";
+                        c.AppendLine($"Dispatch_{childMethodName}(sp, args, ct);");
+                        c.AppendLine("return;");
+                    });
+                }
+            }
+        });
+
+        // 未匹配任何子命令 → 错误 + 此层帮助
+        m.AppendLine($"Console.Error.WriteLine($\"Unknown command: {{args[{argIndex}]}}\");");
+        m.AppendLine("Console.WriteLine();");
+        m.AppendLine($"Console.WriteLine({helpField});");
     }
 
     /// <summary>
     /// 将命令段路径转换为合法的 C# 方法名（用下划线连接）。
     /// </summary>
     private static string ToMethodName(string path) => path.Replace('-', '_').Replace(' ', '_');
+
+    /// <summary>
+    /// 生成 HasHelpFlag 辅助方法，检查 args 中是否包含 help flag。
+    /// </summary>
+    private static void EmitHelperMethod(TypeOption cls)
+    {
+        cls.Method(m =>
+        {
+            m.WithName("HasHelpFlag")
+             .WithReturnType("bool")
+             .WithParameters("string[] args", "int startIndex")
+             .WithKeyword("private")
+             .WithKeyword("static");
+
+            m.AppendLine("for (var i = startIndex; i < args.Length; i++)");
+            m.AppendLine("{");
+            m.AppendLine("    if (args[i] == \"-h\" || args[i] == \"--help\" || args[i] == \"-?\")");
+            m.AppendLine("        return true;");
+            m.AppendLine("}");
+            m.AppendLine("return false;");
+        });
+    }
 }

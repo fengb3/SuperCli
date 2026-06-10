@@ -2,14 +2,19 @@
 using SuperCli;
 
 var builder = CliApplication.CreateBuilder();
-var app     = builder.Build();
+var app = builder.Build();
 return app.Run(args);
 
 public class LoggingFilter : ICommandFilter
 {
-    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext,  Task> next)
+    public async Task HandleAsync(
+        CommandExecuteContext context,
+        Func<CommandExecuteContext, Task> next
+    )
     {
-        Console.WriteLine($"Executing command: {context.CommandName} with arguments: {string.Join(", ", context.Arguments)}");
+        Console.WriteLine(
+            $"Executing command: {context.CommandName} with arguments: {string.Join(", ", context.Arguments)}"
+        );
         await next(context);
         Console.WriteLine($"Finished executing command: {context.CommandName}");
     }
@@ -17,20 +22,27 @@ public class LoggingFilter : ICommandFilter
 
 public class ValidationFilter : ICommandFilter
 {
-    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext,  Task> next)
+    public async Task HandleAsync(
+        CommandExecuteContext context,
+        Func<CommandExecuteContext, Task> next
+    )
     {
         if (context.Arguments.Length == 0)
         {
             Console.WriteLine("No arguments provided. Command execution aborted.");
             return;
         }
+
         await next(context);
     }
 }
 
 public class HappyFilter : ICommandFilter
 {
-    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext,  Task> next)
+    public async Task HandleAsync(
+        CommandExecuteContext context,
+        Func<CommandExecuteContext, Task> next
+    )
     {
         Console.WriteLine("I'm happy to execute this command!");
         await next(context);
@@ -39,7 +51,12 @@ public class HappyFilter : ICommandFilter
 
 public class SuperFilter : ICommandFilter
 {
-    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext,  Task> next)
+    public const string SomeName = "SomeName";
+    
+    public async Task HandleAsync(
+        CommandExecuteContext context,
+        Func<CommandExecuteContext, Task> next
+    )
     {
         Console.WriteLine("This is a super filter that runs for all commands!");
         await next(context);

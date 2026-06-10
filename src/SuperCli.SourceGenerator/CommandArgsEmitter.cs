@@ -148,19 +148,22 @@ public static class CommandArgsEmitter
                 f.AppendLine("var name = commandArgs[i];");
                 f.AppendLine();
 
-                f.AppendLine("switch (name)");
-                f.AppendLine("{");
-
-                for (int pi = 0; pi < nonExcludedParams.Count; pi++)
+                f.Switch(s =>
                 {
-                    EmitParameterCase(f, nonExcludedParams[pi], pi);
-                }
+                    s.WithExpression("name");
 
-                f.AppendLine("    default:");
-                EmitCaseInsensitiveFallbacks(f, nonExcludedParams);
-                f.AppendLine("        ThrowArgumentNameNotFound(name);");
-                f.AppendLine("        break;");
-                f.AppendLine("}");
+                    for (int pi = 0; pi < nonExcludedParams.Count; pi++)
+                    {
+                        EmitParameterCase(s, nonExcludedParams[pi], pi);
+                    }
+
+                    s.Default(d =>
+                    {
+                        EmitCaseInsensitiveFallbacks(d, nonExcludedParams);
+                        d.AppendLine("ThrowArgumentNameNotFound(name);");
+                        d.AppendLine("break;");
+                    });
+                });
             });
         }
 
@@ -174,7 +177,11 @@ public static class CommandArgsEmitter
         {
             if (nonExcludedParams[i].IsRequired)
             {
-                m.AppendLine($"if (!arg{i}Parsed) ThrowRequiredArgumentNotParsed(\"{nonExcludedParams[i].Name}\");");
+                m.If(cond =>
+                {
+                    cond.Condition = $"!arg{i}Parsed";
+                    cond.AppendLine($"ThrowRequiredArgumentNotParsed(\"{nonExcludedParams[i].Name}\");");
+                });
             }
         }
 
@@ -191,62 +198,63 @@ public static class CommandArgsEmitter
         m.AppendLine("return next(context);");
     }
 
-    private static void EmitParameterCase(CodeOption block, ParameterModel param, int argIndex)
+    private static void EmitParameterCase(SwitchOption s, ParameterModel param, int argIndex)
     {
         var cliName = $"--{param.KebabName}";
 
-        block.AppendLine($"    case \"{cliName}\":");
-        block.AppendLine("    {");
-
-        if (param.IsFlag)
+        s.Case(c =>
         {
-            block.AppendLine($"        arg{argIndex} = true;");
-        }
-        else
-        {
-            var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
-            block.AppendLine($"        if (!TryIncrementIndex(ref i, commandArgs.Length)) ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
-            block.AppendLine($"        else arg{argIndex} = {parseExpr};");
-        }
+            c.Value = $"\"{cliName}\"";
 
-        if (param.IsRequired)
-        {
-            block.AppendLine($"        arg{argIndex}Parsed = true;");
-        }
+            if (param.IsFlag)
+            {
+                c.AppendLine($"arg{argIndex} = true;");
+            }
+            else
+            {
+                var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
+                c.AppendLine($"if (!TryIncrementIndex(ref i, commandArgs.Length)) ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
+                c.AppendLine($"else arg{argIndex} = {parseExpr};");
+            }
 
-        block.AppendLine("        continue;");
-        block.AppendLine("    }");
+            if (param.IsRequired)
+            {
+                c.AppendLine($"arg{argIndex}Parsed = true;");
+            }
+
+            c.AppendLine("continue;");
+        });
     }
 
-    private static void EmitCaseInsensitiveFallbacks(CodeOption block, List<ParameterModel> nonExcludedParams)
+    private static void EmitCaseInsensitiveFallbacks(CodeOption d, List<ParameterModel> nonExcludedParams)
     {
         for (int pi = 0; pi < nonExcludedParams.Count; pi++)
         {
             var param = nonExcludedParams[pi];
             var cliName = $"--{param.KebabName}";
 
-            block.AppendLine($"        if (string.Equals(name, \"{cliName}\", StringComparison.OrdinalIgnoreCase))");
-            block.AppendLine("        {");
-
-            if (param.IsFlag)
+            d.If(i =>
             {
-                block.AppendLine($"            arg{pi} = true;");
-            }
-            else
-            {
-                var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
-                block.AppendLine($"            if (!TryIncrementIndex(ref i, commandArgs.Length)) ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
-                block.AppendLine($"            else arg{pi} = {parseExpr};");
-            }
+                i.Condition = $"string.Equals(name, \"{cliName}\", StringComparison.OrdinalIgnoreCase)";
 
-            if (param.IsRequired)
-            {
-                block.AppendLine($"            arg{pi}Parsed = true;");
-            }
+                if (param.IsFlag)
+                {
+                    i.AppendLine($"arg{pi} = true;");
+                }
+                else
+                {
+                    var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
+                    i.AppendLine($"if (!TryIncrementIndex(ref i, commandArgs.Length)) ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
+                    i.AppendLine($"else arg{pi} = {parseExpr};");
+                }
 
-            block.AppendLine("            continue;");
-            block.AppendLine("        }");
-            block.AppendLine();
+                if (param.IsRequired)
+                {
+                    i.AppendLine($"arg{pi}Parsed = true;");
+                }
+
+                i.AppendLine("continue;");
+            });
         }
     }
 

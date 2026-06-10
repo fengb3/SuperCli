@@ -173,6 +173,29 @@ public sealed class CommandGenerator : IIncrementalGenerator
                     Location.None, ex.ToString()));
             }
         });
+
+        // 为所有命令生成 CliApplication 和 DI 注册
+        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        {
+            if (models.IsDefaultOrEmpty) return;
+
+            var seenTypes = new HashSet<string>();
+            var deduplicated = models
+                .Where(m => m is not null && seenTypes.Add(m.ContainingType))
+                .ToImmutableArray();
+
+            try
+            {
+                var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated);
+                spc.AddSource("CliApplication.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
+            }
+        });
     }
 
     private static CommandClassModel? BuildCommandClassModel(GeneratorSyntaxContext context)
@@ -214,13 +237,15 @@ public sealed class CommandGenerator : IIncrementalGenerator
         if (classCommandName is null)
             return null;
 
+        var classDocLines = CollectDocCommentLines(classDecl);
         var model = new CommandClassModel
         {
             ClassCommandName = classCommandName,
             FullClassCommandPath = BuildFullCommandPath(typeSymbol, classCommandName, FullyQualifiedFormat),
             ContainingType = typeSymbol.ToDisplayString(FullyQualifiedFormat),
             ContainingNamespace = typeSymbol.ContainingNamespace.ToDisplayString(NamespaceFormat),
-            Summary = ExtractSummaryFromSyntax(classDecl),
+            Summary = ExtractXmlElement(classDocLines, "summary"),
+            Example = ExtractXmlElement(classDocLines, "example"),
             Location = classDecl.Identifier.GetLocation()
         };
 
@@ -271,7 +296,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             var methodModel = new CommandMethodModel
             {
-                Id = $"{model.ContainingNamespace}_{model.ContainingType}_{method.Name}_{overloadIndex}",
+                Id = $"{model.ContainingType}_{method.Name}_{overloadIndex}",
                 CommandName = methodCommandName,
                 MethodName = method.Name,
                 ContainingType = model.ContainingType,
@@ -283,7 +308,9 @@ public sealed class CommandGenerator : IIncrementalGenerator
             var methodDecl = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as MethodDeclarationSyntax;
             if (methodDecl is not null)
             {
-                methodModel.Summary = ExtractSummaryFromSyntax(methodDecl);
+                var docLines = CollectDocCommentLines(methodDecl);
+                methodModel.Summary = ExtractXmlElement(docLines, "summary");
+                methodModel.Example = ExtractXmlElement(docLines, "example");
             }
 
             // 提取参数描述

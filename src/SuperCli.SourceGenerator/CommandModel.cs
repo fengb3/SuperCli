@@ -178,6 +178,11 @@ public sealed class CommandMethodModel
     /// </summary>
     public string Summary { get; set; } = "";
 
+    /// <summary>
+    /// 命令方法的示例描述，来自 XML 文档注释中的 <c>&lt;example&gt;</c> 元素。
+    /// </summary>
+    public string Example { get; set; } = "";
+
     public Location? Location { get; set; }
 }
 
@@ -262,6 +267,11 @@ public sealed class CommandClassModel
     /// 命令类的摘要描述，来自 XML 文档注释中的 <c>&lt;summary&gt;</c> 元素。
     /// </summary>
     public string Summary { get; set; } = "";
+
+    /// <summary>
+    /// 命令类的示例描述，来自 XML 文档注释中的 <c>&lt;example&gt;</c> 元素。
+    /// </summary>
+    public string Example { get; set; } = "";
 
     /// <summary>
     /// 类级别 <c>[Command]</c> 特性在源代码中的位置信息。
