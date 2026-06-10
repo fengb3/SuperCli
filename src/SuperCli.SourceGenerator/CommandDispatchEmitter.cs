@@ -256,13 +256,11 @@ public static class CommandDispatchEmitter
                         c.AppendLine($"    Console.WriteLine({leafHelpField});");
                         c.AppendLine("    return;");
                         c.AppendLine("}");
-                        c.AppendLine("var context = new CommandExecuteContext");
-                        c.AppendLine("{");
-                        c.AppendLine($"    CommandName = \"{leaf.FullCommandName}\",");
-                        c.AppendLine("    Arguments = args,");
-                        c.AppendLine($"    CommandDepth = {leaf.Depth + 1},");
-                        c.AppendLine("    CancellationToken = ct");
-                        c.AppendLine("};");
+                        c.AppendLine("var context = sp.GetRequiredService<CommandExecuteContext>();");
+                        c.AppendLine($"context.CommandName = \"{leaf.FullCommandName}\";");
+                        c.AppendLine("context.Arguments = args;");
+                        c.AppendLine($"context.CommandDepth = {leaf.Depth + 1};");
+                        c.AppendLine("context.CancellationToken = ct;");
                         c.AppendLine($"CommandFiltersPipelines.LoadFiltersAndCall_{sanitizedId}(sp, context).GetAwaiter().GetResult();");
                         c.AppendLine("return;");
                     });

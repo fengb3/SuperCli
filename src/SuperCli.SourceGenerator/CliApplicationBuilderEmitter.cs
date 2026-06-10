@@ -101,6 +101,7 @@ public static class CliApplicationBuilderEmitter
 
                     m.AppendLine();
                     m.AppendLine("builder.Services.AddSingleton<ICommandRunner, CommandRunner>();");
+                    m.AppendLine("builder.Services.AddSingleton<CommandExecuteContext>();");
                     m.AppendLine();
                     m.AppendLine("return builder;");
                 });

@@ -11,6 +11,8 @@ public class CommandExecuteContext
     public CancellationToken CancellationToken { get; set; }
 
     public object? ParsedArgs { get; set; }
+    
+    public Dictionary<string, object > Items { get; } = new();
 }
 
 public interface ICommandFilter
