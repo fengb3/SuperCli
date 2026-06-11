@@ -137,15 +137,40 @@ public static class CliApplicationBuilderEmitter
                     m.AppendLine("};");
                     m.AppendLine();
                     m.AppendLine("using var scope = _serviceProvider.CreateScope();");
+                    m.AppendLine("try");
+                    m.AppendLine("{");
 
                     if (globalOptions is not null)
                     {
-                        m.AppendLine("return await CommandDispatcher.Dispatch(scope.ServiceProvider, remainingArgs, cts.Token);");
+                        m.AppendLine("    return await CommandDispatcher.Dispatch(scope.ServiceProvider, remainingArgs, cts.Token);");
                     }
                     else
                     {
-                        m.AppendLine("return await CommandDispatcher.Dispatch(scope.ServiceProvider, args, cts.Token);");
+                        m.AppendLine("    return await CommandDispatcher.Dispatch(scope.ServiceProvider, args, cts.Token);");
                     }
+
+                    m.AppendLine("}");
+                    m.AppendLine("catch (global::SuperCli.Exceptions.CommandExitException ex)");
+                    m.AppendLine("{");
+                    m.AppendLine("    if (ex.Message.Length > 0)");
+                    m.AppendLine("        Console.Error.WriteLine(ex.Message);");
+                    m.AppendLine("    return ex.ExitCode;");
+                    m.AppendLine("}");
+                    m.AppendLine("catch (global::SuperCli.Exceptions.CommandNotFoundException ex)");
+                    m.AppendLine("{");
+                    m.AppendLine("    Console.Error.WriteLine(ex.Message);");
+                    m.AppendLine("    if (ex.HelpText is not null)");
+                    m.AppendLine("    {");
+                    m.AppendLine("        Console.WriteLine();");
+                    m.AppendLine("        Console.WriteLine(ex.HelpText);");
+                    m.AppendLine("    }");
+                    m.AppendLine("    return 1;");
+                    m.AppendLine("}");
+                    m.AppendLine("catch (global::SuperCli.Exceptions.ArgumentParseException ex)");
+                    m.AppendLine("{");
+                    m.AppendLine("    Console.Error.WriteLine(ex.Message);");
+                    m.AppendLine("    return 1;");
+                    m.AppendLine("}");
                 });
             });
 

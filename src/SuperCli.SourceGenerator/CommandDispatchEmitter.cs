@@ -185,11 +185,8 @@ public static class CommandDispatchEmitter
             }
         });
 
-        // 未匹配任何命令 → 错误 + 根帮助
-        m.AppendLine("Console.Error.WriteLine($\"Unknown command: {args[0]}\");");
-        m.AppendLine("Console.WriteLine();");
-        m.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-        m.AppendLine("return 1;");
+        // 未匹配任何命令 → throw CommandNotFoundException
+        m.AppendLine("throw new global::SuperCli.Exceptions.CommandNotFoundException(args[0], CommandHelp.Help_Text);");
     }
 
     /// <summary>
@@ -289,11 +286,8 @@ public static class CommandDispatchEmitter
             }
         });
 
-        // 未匹配任何子命令 → 错误 + 此层帮助
-        m.AppendLine($"Console.Error.WriteLine($\"Unknown command: {{args[{argIndex}]}}\");");
-        m.AppendLine("Console.WriteLine();");
-        m.AppendLine($"Console.WriteLine({helpField});");
-        m.AppendLine("return 1;");
+        // 未匹配任何子命令 → throw CommandNotFoundException
+        m.AppendLine($"throw new global::SuperCli.Exceptions.CommandNotFoundException(args[{argIndex}], {helpField});");
     }
 
     /// <summary>
