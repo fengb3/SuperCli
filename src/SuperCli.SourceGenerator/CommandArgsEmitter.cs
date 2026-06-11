@@ -40,24 +40,19 @@ public static class CommandArgsEmitter
                     var sanitizedId = method.Id.Replace('.', '_');
                     var nonExcludedParams = method.Parameters.Where(p => !p.IsExcluded).ToList();
 
-                    // 生成 Args 类
+                    // 生成 Args record（primary constructor，不可变）
                     ns.Class(cls =>
                     {
                         cls.WithName($"Args__{sanitizedId}")
                            .WithKeyword("internal")
-                           .WithKeyword("sealed");
+                           .WithTypeKind(Fengb3.EasyCodeBuilder.Csharp.TypeOption.Type.Record);
 
+                        var primaryParams = new List<string>();
                         foreach (var param in nonExcludedParams)
                         {
-                            cls.Field(f =>
-                            {
-                                f.WithName(param.Name)
-                                 .WithType(param.FullyQualifiedType)
-                                 .WithKeyword("public");
-                                if (param.IsReferenceType)
-                                    f.WithInitializer("null!");
-                            });
+                            primaryParams.Add($"{param.FullyQualifiedType} {param.Name}");
                         }
+                        cls.WithPrimaryConstructor(primaryParams.ToArray());
                     });
 
                     // 生成 ParseArgsFilter 类
@@ -101,8 +96,6 @@ public static class CommandArgsEmitter
              "CommandExecuteContext context",
              "Func<CommandExecuteContext, Task> next")
          .WithKeyword("public");
-
-        m.AppendLine($"var args = new Args__{sanitizedId}();");
 
         m.AppendLine("var ct = context.CancellationToken;");
 
@@ -232,16 +225,13 @@ public static class CommandArgsEmitter
             }
         }
 
-        // Step 5: 赋值到 args 字段
-        for (int i = 0; i < nonExcludedParams.Count; i++)
+        // Step 5: 构造 record 并存入 context
+        var ctorArgs = string.Join(", ", nonExcludedParams.Select((p, i) =>
         {
-            var param = nonExcludedParams[i];
-            var suffix = param.IsRequired && param.IsReferenceType ? "!" : "";
-            m.AppendLine($"args.{param.Name} = arg{i}{suffix};");
-        }
-
-        // Step 6: 存入 context 并调用 next
-        m.AppendLine("context.ParsedArgs = args;");
+            var suffix = p.IsRequired && p.IsReferenceType ? "!" : "";
+            return $"arg{i}{suffix}";
+        }));
+        m.AppendLine($"context.ParsedArgs = new Args__{sanitizedId}({ctorArgs});");
         m.AppendLine("return next(context);");
     }
 
