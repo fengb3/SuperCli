@@ -45,7 +45,7 @@ public static class CommandDispatchEmitter
     /// <summary>
     /// 从所有命令类模型生成 dispatch 静态方法源码。
     /// </summary>
-    public static string EmitDispatchRunner(ImmutableArray<CommandClassModel?> models)
+    public static string EmitDispatchRunner(ImmutableArray<CommandClassModel?> models, string version)
     {
         var root = BuildDispatchTree(models);
 
@@ -62,13 +62,13 @@ public static class CommandDispatchEmitter
 
             ns.Class(cls =>
             {
-                cls.WithName("CommandDispatchExtensions")
+                cls.WithName("CommandDispatcher")
                    .WithKeyword("internal")
                    .WithKeyword("static")
                    .WithKeyword("partial");
 
                 // 入口 Dispatch 方法
-                cls.Method(m => EmitDispatchEntryMethod(m, root));
+                cls.Method(m => EmitDispatchEntryMethod(m, root, version));
 
                 // 递归生成每层路由方法
                 foreach (var child in root.Children.Values)
@@ -129,7 +129,7 @@ public static class CommandDispatchEmitter
     /// <summary>
     /// 生成入口 Dispatch 方法，对 args[0] 做 switch。
     /// </summary>
-    private static void EmitDispatchEntryMethod(MethodOption m, DispatchNode root)
+    private static void EmitDispatchEntryMethod(MethodOption m, DispatchNode root, string version)
     {
         m.WithName("Dispatch")
          .WithReturnType("void")
@@ -154,6 +154,22 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args[0] == \"-h\" || args[0] == \"--help\" || args[0] == \"-?\"";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
+            i.AppendLine("return;");
+        });
+        m.AppendLine();
+
+        // 根级 --version flag
+        m.If(i =>
+        {
+            i.Condition = "args[0] == \"--version\"";
+            if (!string.IsNullOrEmpty(version))
+            {
+                i.AppendLine($"Console.WriteLine(\"{version}\");");
+            }
+            else
+            {
+                i.AppendLine("Console.WriteLine(System.Reflection.Assembly.GetEntryAssembly()?.GetName()?.Version?.ToString() ?? \"\");");
+            }
             i.AppendLine("return;");
         });
         m.AppendLine();

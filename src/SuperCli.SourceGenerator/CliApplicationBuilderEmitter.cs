@@ -11,7 +11,6 @@ namespace SuperCli.SourceGenerator;
 /// <list type="number">
 ///   <item><c>CliApplication</c> 类 — 包含 <c>CreateBuilder()</c> 静态方法和 <c>Run()</c> 实例方法</item>
 ///   <item><c>CliApplicationBuilderExtensions</c> — <c>Build()</c> 扩展方法</item>
-///   <item><c>CommandRunner</c> — <c>ICommandRunner</c> 的内部实现</item>
 /// </list>
 /// </para>
 /// </summary>
@@ -20,7 +19,7 @@ public static class CliApplicationBuilderEmitter
     /// <summary>
     /// 从所有命令类模型生成 CliApplication 相关源码。
     /// </summary>
-    public static string EmitCliApplication(ImmutableArray<CommandClassModel?> models)
+    public static string EmitCliApplication(ImmutableArray<CommandClassModel?> models, GlobalOptionsClassModel? globalOptions)
     {
         // 收集所有需要注册的类型
         var commandTypes = new HashSet<string>();
@@ -100,8 +99,15 @@ public static class CliApplicationBuilderEmitter
                     }
 
                     m.AppendLine();
-                    m.AppendLine("builder.Services.AddSingleton<ICommandRunner, CommandRunner>();");
                     m.AppendLine("builder.Services.AddSingleton<CommandExecuteContext>();");
+
+                    // Register global options class as singleton
+                    if (globalOptions is not null)
+                    {
+                        m.AppendLine();
+                        m.AppendLine($"builder.Services.AddSingleton<global::{globalOptions.ContainingType}>();");
+                    }
+
                     m.AppendLine();
                     m.AppendLine("return builder;");
                 });
@@ -114,6 +120,14 @@ public static class CliApplicationBuilderEmitter
                      .WithParameters("string[] args")
                      .WithKeyword("public");
 
+                    // Parse global options before dispatch
+                    if (globalOptions is not null)
+                    {
+                        m.AppendLine($"var globalOpts = _serviceProvider.GetRequiredService<global::{globalOptions.ContainingType}>();");
+                        m.AppendLine("var remainingArgs = GlobalOptionsParser.ParseAndStrip(args, globalOpts);");
+                        m.AppendLine();
+                    }
+
                     m.AppendLine("using var cts = new CancellationTokenSource();");
                     m.AppendLine("Console.CancelKeyPress += (_, e) =>");
                     m.AppendLine("{");
@@ -122,8 +136,16 @@ public static class CliApplicationBuilderEmitter
                     m.AppendLine("};");
                     m.AppendLine();
                     m.AppendLine("using var scope = _serviceProvider.CreateScope();");
-                    m.AppendLine("var runner = scope.ServiceProvider.GetRequiredService<ICommandRunner>();");
-                    m.AppendLine("runner.Dispatch(scope.ServiceProvider, args, cts.Token);");
+
+                    if (globalOptions is not null)
+                    {
+                        m.AppendLine("CommandDispatcher.Dispatch(scope.ServiceProvider, remainingArgs, cts.Token);");
+                    }
+                    else
+                    {
+                        m.AppendLine("CommandDispatcher.Dispatch(scope.ServiceProvider, args, cts.Token);");
+                    }
+
                     m.AppendLine("return Environment.ExitCode;");
                 });
             });
@@ -145,28 +167,6 @@ public static class CliApplicationBuilderEmitter
 
                     m.AppendLine("var sp = builder.Services.BuildServiceProvider();");
                     m.AppendLine("return new CliApplication(sp);");
-                });
-            });
-
-            // CommandRunner 实现
-            ns.Class(cls =>
-            {
-                cls.WithName("CommandRunner")
-                   .WithKeyword("internal")
-                   .WithKeyword("sealed");
-                cls.BaseTypes.Add("ICommandRunner");
-
-                cls.Method(m =>
-                {
-                    m.WithName("Dispatch")
-                     .WithReturnType("void")
-                     .WithParameters(
-                         "IServiceProvider serviceProvider",
-                         "string[] args",
-                         "CancellationToken cancellationToken")
-                     .WithKeyword("public");
-
-                    m.AppendLine("CommandDispatchExtensions.Dispatch(serviceProvider, args, cancellationToken);");
                 });
             });
         });

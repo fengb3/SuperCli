@@ -15,6 +15,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
 {
     private const string CommandAttributeFullName = "SuperCli.Attributes.CommandAttribute";
     private const string CommandFilterAttributeFullName = "SuperCli.Attributes.CommandFilterAttribute";
+    private const string GlobalOptionsAttributeFullName = "SuperCli.Attributes.GlobalOptionsAttribute";
+    private const string OptionAttributeFullName = "SuperCli.Attributes.OptionAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -33,6 +35,23 @@ public sealed class CommandGenerator : IIncrementalGenerator
             .Where(static m => m is not null);
 
         var allCommandClasses = commandClasses.Collect();
+
+        // Scan for [GlobalOptions] classes
+        var globalOptionsClasses = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => node is ClassDeclarationSyntax { AttributeLists.Count: > 0 },
+                transform: static (ctx, _) => BuildGlobalOptionsModel(ctx))
+            .Where(static m => m is not null);
+
+        var allGlobalOptionsClasses = globalOptionsClasses.Collect();
+
+        // Read $(Version) from MSBuild properties
+        var versionProvider = context.AnalyzerConfigOptionsProvider
+            .Select((options, _) =>
+            {
+                options.GlobalOptions.TryGetValue("build_property.Version", out var version);
+                return version ?? "";
+            });
 
         // decrepated
         // context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
@@ -129,8 +148,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
         });
 
         // 为所有命令生成路由分发方法
-        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        context.RegisterSourceOutput(
+            allCommandClasses.Combine(versionProvider),
+            (spc, pair) =>
         {
+            var models = pair.Left;
+            var version = pair.Right;
+
             if (models.IsDefaultOrEmpty) return;
 
             var seenTypes = new HashSet<string>();
@@ -140,7 +164,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
-                var source = CommandDispatchEmitter.EmitDispatchRunner(deduplicated);
+                var source = CommandDispatchEmitter.EmitDispatchRunner(deduplicated, version);
                 spc.AddSource("CommandDispatch.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
@@ -152,8 +176,15 @@ public sealed class CommandGenerator : IIncrementalGenerator
         });
 
         // 为所有命令生成帮助文本方法
-        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        context.RegisterSourceOutput(
+            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider),
+            (spc, combined) =>
         {
+            var pair = combined.Left;
+            var version = combined.Right;
+            var models = pair.Left;
+            var globalOptsModels = pair.Right;
+
             if (models.IsDefaultOrEmpty) return;
 
             var seenTypes = new HashSet<string>();
@@ -161,9 +192,12 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 .Where(m => m is not null && seenTypes.Add(m.ContainingType))
                 .ToImmutableArray();
 
+            // Pick the first global options model (at most one expected)
+            var globalOpts = globalOptsModels.FirstOrDefault(m => m is not null);
+
             try
             {
-                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated);
+                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated, globalOpts, version);
                 spc.AddSource("CommandHelp.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
@@ -175,8 +209,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
         });
 
         // 为所有命令生成 CliApplication 和 DI 注册
-        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        context.RegisterSourceOutput(
+            allCommandClasses.Combine(allGlobalOptionsClasses),
+            (spc, pair) =>
         {
+            var models = pair.Left;
+            var globalOptsModels = pair.Right;
+
             if (models.IsDefaultOrEmpty) return;
 
             var seenTypes = new HashSet<string>();
@@ -184,10 +223,31 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 .Where(m => m is not null && seenTypes.Add(m.ContainingType))
                 .ToImmutableArray();
 
+            var globalOpts = globalOptsModels.FirstOrDefault(m => m is not null);
+
             try
             {
-                var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated);
+                var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated, globalOpts);
                 spc.AddSource("CliApplication.g.cs", SourceText.From(source, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
+                    Location.None, ex.ToString()));
+            }
+        });
+
+        // 为全局选项生成解析器
+        context.RegisterSourceOutput(allGlobalOptionsClasses, (spc, globalOptsModels) =>
+        {
+            var globalOpts = globalOptsModels.FirstOrDefault(m => m is not null);
+            if (globalOpts is null) return;
+
+            try
+            {
+                var source = GlobalOptionsEmitter.EmitGlobalOptionsParser(globalOpts);
+                spc.AddSource("GlobalOptions.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
             {
@@ -623,5 +683,126 @@ public sealed class CommandGenerator : IIncrementalGenerator
         }
 
         return string.Join(" ", contentLines);
+    }
+
+    /// <summary>
+    /// 从 <c>GeneratorSyntaxContext</c> 中构建 <c>GlobalOptionsClassModel</c>。
+    /// <para>
+    /// 扫描标记了 <c>[GlobalOptions]</c> 的类，收集所有标记了 <c>[Option]</c> 的属性，
+    /// 提取类型信息、CLI 名称和 XML 文档注释。
+    /// </para>
+    /// </summary>
+    private static GlobalOptionsClassModel? BuildGlobalOptionsModel(GeneratorSyntaxContext context)
+    {
+        var classDecl = (ClassDeclarationSyntax)context.Node;
+        var semanticModel = context.SemanticModel;
+        var typeSymbol = semanticModel.GetDeclaredSymbol(classDecl) as INamedTypeSymbol;
+
+        if (typeSymbol is null)
+            return null;
+
+        if (typeSymbol.IsAbstract || typeSymbol.IsStatic)
+            return null;
+
+        // Check for [GlobalOptions] attribute
+        bool hasGlobalOptions = false;
+        foreach (var attr in typeSymbol.GetAttributes())
+        {
+            if (attr.AttributeClass is null) continue;
+            var attrName = attr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
+            if (attrName == GlobalOptionsAttributeFullName)
+            {
+                hasGlobalOptions = true;
+                break;
+            }
+        }
+
+        if (!hasGlobalOptions)
+            return null;
+
+        var classDocLines = CollectDocCommentLines(classDecl);
+        var model = new GlobalOptionsClassModel
+        {
+            ContainingType = typeSymbol.ToDisplayString(FullyQualifiedFormat),
+            ContainingNamespace = typeSymbol.ContainingNamespace.ToDisplayString(NamespaceFormat),
+        };
+
+        // Collect properties with [Option] attribute
+        foreach (var member in typeSymbol.GetMembers())
+        {
+            if (member is not IPropertySymbol property) continue;
+            if (property.DeclaredAccessibility != Accessibility.Public) continue;
+            if (property.IsStatic) continue;
+
+            string? cliName = null;
+            string? shortName = null;
+
+            foreach (var attr in property.GetAttributes())
+            {
+                if (attr.AttributeClass is null) continue;
+                var attrName = attr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
+                if (attrName != OptionAttributeFullName) continue;
+
+                // Extract Name from constructor argument
+                if (attr.ConstructorArguments.Length > 0 &&
+                    attr.ConstructorArguments[0].Value is string name)
+                {
+                    cliName = name;
+                }
+
+                // Extract ShortName from named argument
+                foreach (var named in attr.NamedArguments)
+                {
+                    if (named.Key == "ShortName" && named.Value.Value is string sn)
+                        shortName = sn;
+                }
+
+                break;
+            }
+
+            if (cliName is null) continue;
+
+            var propType = property.Type;
+            var propFullyQualified = propType.ToDisplayString(FullyQualifiedFormat);
+            var specialType = propType.SpecialType;
+            var isFlag = specialType == SpecialType.System_Boolean;
+
+            // Detect default value from property initializer (e.g. public bool Verbose { get; set; } = false;)
+            var propDecl = property.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as PropertyDeclarationSyntax;
+            string? defaultValueExpr = null;
+            bool isRequired = true;
+            if (propDecl?.Initializer?.Value is { } initializerExpr)
+            {
+                isRequired = false;
+                defaultValueExpr = initializerExpr.ToString();
+            }
+
+            // Flags are never required — they default to false when not present
+            if (isFlag)
+                isRequired = false;
+
+            // Nullable reference types (string?, etc.) are optional by convention
+            if (propType.IsReferenceType && propType.NullableAnnotation == NullableAnnotation.Annotated)
+                isRequired = false;
+
+            // Extract description from XML doc comment
+            var propDocLines = propDecl is not null ? CollectDocCommentLines(propDecl) : new List<string>();
+            var description = ExtractXmlElement(propDocLines, "summary");
+
+            model.Options.Add(new GlobalOptionModel
+            {
+                PropertyName = property.Name,
+                CliName = cliName,
+                ShortName = shortName,
+                FullyQualifiedType = propFullyQualified,
+                SpecialType = specialType,
+                IsFlag = isFlag,
+                IsRequired = isRequired,
+                DefaultValueExpr = defaultValueExpr,
+                Description = description,
+            });
+        }
+
+        return model.Options.Count > 0 ? model : null;
     }
 }

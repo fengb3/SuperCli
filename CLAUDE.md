@@ -24,7 +24,7 @@ This is a .NET 10 source-generator-based CLI framework. All command routing and 
 1. **CommandExtensionEmitter** → `CommandExtensions.g.cs` — extension methods that extract parsed args and invoke the original command method
 2. **CommandArgsEmitter** → `CommandArgs.g.cs` — per-command `Args__{Id}` classes + `ParseArgsFilter__{Id}` (implements `ICommandFilter`) for CLI argument parsing
 3. **CommandFilterEmitter** → `CommandFiltersPipelines.g.cs` — `LoadFiltersAndCall_{Id}` static methods that build the middleware filter chain (class filters outermost, method filters middle, ParseArgsFilter innermost)
-4. **CommandDispatchEmitter** → `CommandDispatch.g.cs` — builds a prefix tree from command paths and generates nested switch/case routing (`CommandDispatchExtensions.Dispatch`)
+4. **CommandDispatchEmitter** → `CommandDispatch.g.cs` — builds a prefix tree from command paths and generates nested switch/case routing (`CommandDispatcher.Dispatch`)
 
 ### Model Layer
 
@@ -35,10 +35,14 @@ This is a .NET 10 source-generator-based CLI framework. All command routing and 
 
 ### Runtime Library (`SuperCli/`)
 
-- `CliApplication` — entry point, calls `ICommandRunner.Dispatch` from DI
+- `CliApplication` — entry point, calls `CommandDispatcher.Dispatch` from DI
 - `CommandExecuteContext` — carries `CommandName`, `Arguments`, `CommandDepth`, `CancellationToken`, `ParsedArgs`
 - `ICommandFilter` — middleware interface: `HandleAsync(context, next)`
-- `ICommandRunner` — dispatch interface (not yet generated; `CommandDispatchExtensions.Dispatch` is a static method)
+
+### Built-in Flags
+
+- `--help` / `-h` / `-?` — available at every level (root, branch, leaf), shows contextual help
+- `--version` — root level only, outputs version from `$(Version)` MSBuild property (falls back to assembly version at runtime)
 
 ### Filter Pipeline Order
 

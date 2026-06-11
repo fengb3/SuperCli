@@ -19,8 +19,3 @@ public interface ICommandFilter
 {
     public Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, Task> next);
 }
-
-public interface ICommandRunner
-{
-    void Dispatch(IServiceProvider serviceProvider, string[] args, CancellationToken cancellationToken);
-}

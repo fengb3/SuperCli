@@ -8,6 +8,13 @@ namespace SuperCli.Demo;
 [Command("calc")]
 internal partial class CalcCommand
 {
+    private readonly MyGlobalOptions _globalOpts;
+
+    public CalcCommand(MyGlobalOptions globalOpts)
+    {
+        _globalOpts = globalOpts;
+    }
+
     /// <summary>
     /// Adds two integers together and prints the result to the console.
     /// </summary>
@@ -17,6 +24,8 @@ internal partial class CalcCommand
     [Command("add")]
     public void Add(int x, int y)
     {
+        if (_globalOpts.Verbose)
+            Console.WriteLine($"[verbose] Executing calc add with x={x}, y={y}");
         Console.WriteLine($"{x} + {y} = {x + y}");
     }
 
@@ -28,6 +37,8 @@ internal partial class CalcCommand
     [Command("sub")]
     public void Subtract(int x, int y)
     {
+        if (_globalOpts.Verbose)
+            Console.WriteLine($"[verbose] Executing calc sub with x={x}, y={y}");
         Console.WriteLine($"{x} - {y} = {x - y}");
     }
 

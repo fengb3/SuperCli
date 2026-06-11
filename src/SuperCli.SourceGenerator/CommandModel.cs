@@ -282,3 +282,82 @@ public sealed class CommandClassModel
     /// </summary>
     public Location? Location { get; set; }
 }
+
+/// <summary>
+/// 表示全局选项类中单个属性的描述模型。
+/// <para>
+/// 由 <see cref="CommandGenerator"/> 在分析标记了 <c>[GlobalOptions]</c> 的类属性时构建，
+/// 用于生成全局选项解析代码和帮助文本。
+/// </para>
+/// </summary>
+public sealed class GlobalOptionModel
+{
+    /// <summary>
+    /// 属性的原始名称（与 C# 属性名一致）。
+    /// </summary>
+    public string PropertyName { get; set; } = "";
+
+    /// <summary>
+    /// CLI 长选项名称，来自 <c>[Option("--name")]</c>，例如 <c>"--verbose"</c>。
+    /// </summary>
+    public string CliName { get; set; } = "";
+
+    /// <summary>
+    /// CLI 短选项名称，来自 <c>[Option(ShortName = "-v")]</c>，例如 <c>"-v"</c>。若无则为 <c>null</c>。
+    /// </summary>
+    public string? ShortName { get; set; }
+
+    /// <summary>
+    /// 属性类型的完全限定名称。
+    /// </summary>
+    public string FullyQualifiedType { get; set; } = "";
+
+    /// <summary>
+    /// 属性的 Roslyn 特殊类型枚举值。
+    /// </summary>
+    public SpecialType SpecialType { get; set; }
+
+    /// <summary>
+    /// 指示该选项是否为布尔标志（flag）。
+    /// </summary>
+    public bool IsFlag { get; set; }
+
+    /// <summary>
+    /// 指示该选项是否为必填。
+    /// </summary>
+    public bool IsRequired { get; set; }
+
+    /// <summary>
+    /// 属性默认值的 C# 表达式文本；若无默认值则为 <c>null</c>。
+    /// </summary>
+    public string? DefaultValueExpr { get; set; }
+
+    /// <summary>
+    /// 属性的描述文本，来自 XML 文档注释中的 <c>&lt;summary&gt;</c> 元素。
+    /// </summary>
+    public string Description { get; set; } = "";
+}
+
+/// <summary>
+/// 表示标记了 <c>[GlobalOptions]</c> 特性的全局选项类的描述模型。
+/// <para>
+/// 全局选项在命令分发前解析，从 args 中剥离后通过 DI 注入到命令中。
+/// </para>
+/// </summary>
+public sealed class GlobalOptionsClassModel
+{
+    /// <summary>
+    /// 全局选项类的完全限定类型名称。
+    /// </summary>
+    public string ContainingType { get; set; } = "";
+
+    /// <summary>
+    /// 全局选项类所在的命名空间。
+    /// </summary>
+    public string ContainingNamespace { get; set; } = "";
+
+    /// <summary>
+    /// 该类中所有标记了 <c>[Option]</c> 特性的属性模型列表。
+    /// </summary>
+    public List<GlobalOptionModel> Options { get; set; } = [];
+}
