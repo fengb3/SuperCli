@@ -5,11 +5,12 @@
     <IsRoslynComponent>true</IsRoslynComponent>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <NoWarn>RS2008</NoWarn>
+    <NoWarn>RS2008;NETSDK1023</NoWarn>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GetTargetPathDependsOn>$(GetTargetPathDependsOn);GetDependencyTargetPaths</GetTargetPathDependsOn>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="NETStandard.Library" Version="2.0.3" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" PrivateAssets="all" />
     <PackageReference Include="Fengb3.EasyCodeBuilder" Version="0.1.8" GeneratePathProperty="true" PrivateAssets="all" />
   </ItemGroup>
