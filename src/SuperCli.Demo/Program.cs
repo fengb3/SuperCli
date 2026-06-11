@@ -3,7 +3,7 @@ using SuperCli;
 
 var builder = CliApplication.CreateBuilder();
 var app = builder.Build();
-return app.Run(args);
+return await app.Run(args);
 
 public class LoggingFilter : ICommandFilter
 {

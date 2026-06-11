@@ -13,4 +13,6 @@ public class CommandExecuteContext
     public object? ParsedArgs { get; set; }
     
     public Dictionary<string, object > Items { get; } = new();
+
+    public int ExitCode { get; set; }
 }

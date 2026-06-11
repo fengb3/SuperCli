@@ -183,6 +183,11 @@ public sealed class CommandMethodModel
     /// </summary>
     public string Example { get; set; } = "";
 
+    /// <summary>
+    /// 方法返回类型的完全限定名称。
+    /// </summary>
+    public string ReturnType { get; set; } = "System.Void";
+
     public Location? Location { get; set; }
 }
 

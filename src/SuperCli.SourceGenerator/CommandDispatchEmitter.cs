@@ -132,7 +132,7 @@ public static class CommandDispatchEmitter
     private static void EmitDispatchEntryMethod(MethodOption m, DispatchNode root, string version)
     {
         m.WithName("Dispatch")
-         .WithReturnType("void")
+         .WithReturnType("async Task<int>")
          .WithParameters(
              "IServiceProvider sp",
              "string[] args",
@@ -145,7 +145,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args.Length == 0";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-            i.AppendLine("return;");
+            i.AppendLine("return 0;");
         });
         m.AppendLine();
 
@@ -154,7 +154,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args[0] == \"-h\" || args[0] == \"--help\" || args[0] == \"-?\"";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-            i.AppendLine("return;");
+            i.AppendLine("return 0;");
         });
         m.AppendLine();
 
@@ -166,7 +166,7 @@ public static class CommandDispatchEmitter
             {
                 i.AppendLine($"Console.WriteLine(\"{version}\");");
             }
-            i.AppendLine("return;");
+            i.AppendLine("return 0;");
         });
         m.AppendLine();
 
@@ -180,8 +180,7 @@ public static class CommandDispatchEmitter
                 s.Case(c =>
                 {
                     c.Value = $"\"{child.Key}\"";
-                    c.AppendLine($"Dispatch_{methodName}(sp, args, ct);");
-                    c.AppendLine("return;");
+                    c.AppendLine($"return await Dispatch_{methodName}(sp, args, ct);");
                 });
             }
         });
@@ -190,6 +189,7 @@ public static class CommandDispatchEmitter
         m.AppendLine("Console.Error.WriteLine($\"Unknown command: {args[0]}\");");
         m.AppendLine("Console.WriteLine();");
         m.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
+        m.AppendLine("return 1;");
     }
 
     /// <summary>
@@ -221,7 +221,7 @@ public static class CommandDispatchEmitter
         var helpField = $"CommandHelp.Help_Text_{methodName}";
 
         m.WithName($"Dispatch_{methodName}")
-         .WithReturnType("void")
+         .WithReturnType("async Task<int>")
          .WithParameters(
              "IServiceProvider sp",
              "string[] args",
@@ -234,7 +234,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = $"args.Length < {argIndex + 1}";
             i.AppendLine($"Console.WriteLine({helpField});");
-            i.AppendLine("return;");
+            i.AppendLine("return 0;");
         });
         m.AppendLine();
 
@@ -243,7 +243,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = $"args[{argIndex}] == \"-h\" || args[{argIndex}] == \"--help\" || args[{argIndex}] == \"-?\"";
             i.AppendLine($"Console.WriteLine({helpField});");
-            i.AppendLine("return;");
+            i.AppendLine("return 0;");
         });
         m.AppendLine();
 
@@ -266,15 +266,14 @@ public static class CommandDispatchEmitter
                         c.AppendLine($"if (HasHelpFlag(args, {checkIndex}))");
                         c.AppendLine("{");
                         c.AppendLine($"    Console.WriteLine({leafHelpField});");
-                        c.AppendLine("    return;");
+                        c.AppendLine("    return 0;");
                         c.AppendLine("}");
                         c.AppendLine("var context = sp.GetRequiredService<CommandExecuteContext>();");
                         c.AppendLine($"context.CommandName = \"{leaf.FullCommandName}\";");
                         c.AppendLine("context.Arguments = args;");
                         c.AppendLine($"context.CommandDepth = {leaf.Depth + 1};");
                         c.AppendLine("context.CancellationToken = ct;");
-                        c.AppendLine($"CommandFiltersPipelines.LoadFiltersAndCall_{sanitizedId}(sp, context).GetAwaiter().GetResult();");
-                        c.AppendLine("return;");
+                        c.AppendLine($"return await CommandFiltersPipelines.LoadFiltersAndCall_{sanitizedId}(sp, context);");
                     });
                 }
                 else
@@ -284,8 +283,7 @@ public static class CommandDispatchEmitter
                     s.Case(c =>
                     {
                         c.Value = $"\"{child.Key}\"";
-                        c.AppendLine($"Dispatch_{childMethodName}(sp, args, ct);");
-                        c.AppendLine("return;");
+                        c.AppendLine($"return await Dispatch_{childMethodName}(sp, args, ct);");
                     });
                 }
             }
@@ -295,6 +293,7 @@ public static class CommandDispatchEmitter
         m.AppendLine($"Console.Error.WriteLine($\"Unknown command: {{args[{argIndex}]}}\");");
         m.AppendLine("Console.WriteLine();");
         m.AppendLine($"Console.WriteLine({helpField});");
+        m.AppendLine("return 1;");
     }
 
     /// <summary>
