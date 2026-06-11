@@ -259,6 +259,10 @@ public static class CommandHelpEmitter
     {
         var fullCommand = node.FullCommandName;
 
+        // Separate positional and option params
+        var positionalParams = node.Parameters.Where(p => p.IsPositional).ToList();
+        var optionParams = node.Parameters.Where(p => !p.IsPositional).ToList();
+
         // Description section
         if (!string.IsNullOrWhiteSpace(node.MethodSummary))
         {
@@ -269,17 +273,55 @@ public static class CommandHelpEmitter
 
         // Usage section
         sb.AppendLine("Usage:");
-        sb.AppendLine($"  {fullCommand} [options]");
+        var usageParts = new List<string> { fullCommand };
+        foreach (var p in positionalParams)
+            usageParts.Add($"<{p.Name.ToLowerInvariant()}>");
+        usageParts.Add("[options]");
+        sb.AppendLine($"  {string.Join(" ", usageParts)}");
 
-        // Options section
-        if (node.Parameters.Count > 0)
+        // Arguments section (positional params)
+        if (positionalParams.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Arguments:");
+
+            int maxArgWidth = 0;
+            var argLines = new List<(string label, string desc, string extra)>();
+            foreach (var p in positionalParams)
+            {
+                var label = $"  <{p.Name.ToLowerInvariant()}>";
+                var desc = p.Description;
+                var extra = "";
+                if (p.IsRequired)
+                    extra = "(required)";
+                else if (p.DefaultValueExpr is not null)
+                    extra = $"(default: {p.DefaultValueExpr})";
+
+                if (label.Length > maxArgWidth)
+                    maxArgWidth = label.Length;
+
+                argLines.Add((label, desc, extra));
+            }
+
+            foreach (var (label, desc, extra) in argLines)
+            {
+                var padding = new string(' ', maxArgWidth - label.Length + 2);
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(desc)) parts.Add(desc);
+                if (!string.IsNullOrWhiteSpace(extra)) parts.Add(extra);
+                sb.AppendLine($"{label}{padding}{string.Join(" ", parts)}");
+            }
+        }
+
+        // Options section (non-positional params)
+        if (optionParams.Count > 0)
         {
             sb.AppendLine();
             sb.AppendLine("Options:");
 
             int maxNameWidth = 0;
             var paramLines = new List<(string label, string desc, string extra)>();
-            foreach (var param in node.Parameters)
+            foreach (var param in optionParams)
             {
                 var label = param.IsFlag
                     ? $"  --{param.KebabName}"

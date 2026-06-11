@@ -18,6 +18,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
     private const string GlobalOptionsAttributeFullName = "SuperCli.Attributes.GlobalOptionsAttribute";
     private const string OptionAttributeFullName = "SuperCli.Attributes.OptionAttribute";
     private const string CliDescriptionAttributeFullName = "SuperCli.CliDescriptionAttribute";
+    private const string ArgumentAttributeFullName = "SuperCli.Attributes.ArgumentAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -415,6 +416,19 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 // Check if excluded type
                 var isExcluded = IsExcludedType(paramType, FullyQualifiedFormat);
 
+                // Check if parameter has [Argument] attribute
+                bool isPositional = false;
+                foreach (var paramAttr in param.GetAttributes())
+                {
+                    if (paramAttr.AttributeClass is null) continue;
+                    var paramAttrName = paramAttr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
+                    if (paramAttrName == ArgumentAttributeFullName)
+                    {
+                        isPositional = true;
+                        break;
+                    }
+                }
+
                 var kebabName = ToKebabCase(param.Name);
                 var isFlag = specialType == SpecialType.System_Boolean;
                 var isRequired = !param.HasExplicitDefaultValue;
@@ -432,6 +446,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
                     DefaultValueExpr = defaultValueExpr,
                     IsFlag = isFlag,
                     IsExcluded = isExcluded,
+                    IsPositional = isPositional,
                     IsReferenceType = paramType.IsReferenceType,
                     Description = paramDocs.TryGetValue(param.Name, out var desc) ? desc : ""
                 });
