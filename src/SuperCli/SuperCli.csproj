@@ -22,11 +22,9 @@
     </ItemGroup>
 
     <!-- 引用源生成器项目，构建时自动先构建生成器（替代 MSBuild Task 方式） -->
-    <!-- OutputItemType="Analyzer" ensures project-reference consumers also get the generator -->
     <ItemGroup>
       <ProjectReference Include="..\SuperCli.SourceGenerator\SuperCli.SourceGenerator.csproj"
-                        ReferenceOutputAssembly="false"
-                        OutputItemType="Analyzer" />
+                        ReferenceOutputAssembly="false" />
     </ItemGroup>
 
     <!-- 将源生成器 DLL 打入 NuGet 包的 analyzers/dotnet/cs/ 目录 -->

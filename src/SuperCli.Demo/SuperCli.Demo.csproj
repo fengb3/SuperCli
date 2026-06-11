@@ -10,7 +10,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <PackageReference Include="SuperCli" Version="0.0.0.8" />
+      <ProjectReference Include="..\SuperCli\SuperCli.csproj" />
+      <ProjectReference Include="..\SuperCli.SourceGenerator\SuperCli.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
 </Project>
