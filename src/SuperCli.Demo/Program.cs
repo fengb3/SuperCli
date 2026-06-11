@@ -1,6 +1,8 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using SuperCli;
 
+[assembly: CliDescription("SuperCli Demo — a sample CLI application showcasing all SuperCli features")]
+
 var builder = CliApplication.CreateBuilder();
 var app = builder.Build();
 return await app.Run(args);

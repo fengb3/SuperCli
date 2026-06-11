@@ -88,7 +88,7 @@ public static class CommandExtensionEmitter
         {
             m.AppendLine($"await {invocation};");
         }
-        else if (returnType == "System.Threading.Tasks.Task<int>" || returnType == "System.Threading.Tasks.Task`1")
+        else if (returnType.StartsWith("System.Threading.Tasks.Task<"))
         {
             m.AppendLine($"context.ExitCode = await {invocation};");
         }
