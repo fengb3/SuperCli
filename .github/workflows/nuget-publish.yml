@@ -111,14 +111,10 @@ jobs:
     - name: 📦 Restore dependencies
       run: dotnet restore ${{ env.PROJECT_PATH }}
 
-    - name: 🔨 Build project
-      run: dotnet build ${{ env.PROJECT_PATH }} --configuration Release --no-restore
-
     - name: 📦 Create NuGet package
       run: |
         dotnet pack ${{ env.PROJECT_PATH }} \
           --configuration Release \
-          --no-build \
           --output ${{ env.PACKAGE_OUTPUT_DIRECTORY }}
 
     - name: 📋 List generated packages
