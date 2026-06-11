@@ -1,4 +1,4 @@
-namespace SuperCli;
+﻿namespace SuperCli;
 
 public class CommandExecuteContext
 {
@@ -13,9 +13,4 @@ public class CommandExecuteContext
     public object? ParsedArgs { get; set; }
     
     public Dictionary<string, object > Items { get; } = new();
-}
-
-public interface ICommandFilter
-{
-    public Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, Task> next);
 }

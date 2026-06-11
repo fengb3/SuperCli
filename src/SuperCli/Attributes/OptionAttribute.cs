@@ -10,20 +10,16 @@ namespace SuperCli.Attributes;
 /// </code>
 /// </example>
 [AttributeUsage(AttributeTargets.Property)]
-public sealed class OptionAttribute : Attribute
+public sealed class OptionAttribute(string name) : Attribute
 {
     /// <summary>
     /// The long-form CLI option name (e.g. <c>"--verbose"</c>, <c>"--config"</c>).
     /// </summary>
-    public string Name { get; }
+    public string Name { get; } = name;
 
     /// <summary>
     /// Optional short-form CLI option name (e.g. <c>"-v"</c>).
     /// </summary>
     public string? ShortName { get; set; }
 
-    public OptionAttribute(string name)
-    {
-        Name = name;
-    }
 }
