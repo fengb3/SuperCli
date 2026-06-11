@@ -39,7 +39,7 @@ public static class CommandHelpEmitter
         public string Example { get; set; } = "";
     }
 
-    public static string EmitAllHelpMethods(ImmutableArray<CommandClassModel?> models, GlobalOptionsClassModel? globalOptions, string version)
+    public static string EmitAllHelpMethods(ImmutableArray<CommandClassModel?> models, GlobalOptionsClassModel? globalOptions, string version, string rootDescription = "")
     {
         var root = BuildHelpTree(models);
         var globalOptionsHelp = globalOptions is not null ? BuildGlobalOptionsHelpText(globalOptions) : null;
@@ -60,7 +60,7 @@ public static class CommandHelpEmitter
                    .WithKeyword("partial");
 
                 // Emit root-level help (no command prefix)
-                EmitRootHelpField(cls, root, globalOptionsHelp);
+                EmitRootHelpField(cls, root, globalOptionsHelp, rootDescription);
 
                 foreach (var child in root.Children.Values)
                 {
@@ -137,9 +137,16 @@ public static class CommandHelpEmitter
         }
     }
 
-    private static void EmitRootHelpField(TypeOption cls, HelpNode root, string? globalOptionsHelp)
+    private static void EmitRootHelpField(TypeOption cls, HelpNode root, string? globalOptionsHelp, string rootDescription)
     {
         var sb = new StringBuilder();
+
+        // Root description from [assembly: CliDescription("...")]
+        if (!string.IsNullOrWhiteSpace(rootDescription))
+        {
+            sb.AppendLine(rootDescription);
+            sb.AppendLine();
+        }
 
         // Usage section — root has no command prefix
         sb.AppendLine("Usage:");
@@ -420,8 +427,8 @@ public static class CommandHelpEmitter
             var extra = "";
             if (opt.IsRequired)
                 extra = "(required)";
-            else if (opt.DefaultValueExpr != null)
-                extra = $"(default: {opt.DefaultValueExpr})";
+            else if (opt.DefaultValueDisplay != null)
+                extra = $"(default: {opt.DefaultValueDisplay})";
 
             if (label.Length > maxLabelWidth)
                 maxLabelWidth = label.Length;

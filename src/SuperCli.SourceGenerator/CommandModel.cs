@@ -333,6 +333,11 @@ public sealed class GlobalOptionModel
     public string? DefaultValueExpr { get; set; }
 
     /// <summary>
+    /// 简化的默认值显示文本，用于帮助文本。复杂表达式不显示。
+    /// </summary>
+    public string? DefaultValueDisplay { get; set; }
+
+    /// <summary>
     /// 属性的描述文本，来自 XML 文档注释中的 <c>&lt;summary&gt;</c> 元素。
     /// </summary>
     public string Description { get; set; } = "";

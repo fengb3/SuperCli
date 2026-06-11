@@ -159,8 +159,8 @@ public static class GlobalOptionsEmitter
             var extra = "";
             if (opt.IsRequired)
                 extra = "(required)";
-            else if (opt.DefaultValueExpr != null)
-                extra = $"(default: {opt.DefaultValueExpr})";
+            else if (opt.DefaultValueDisplay != null)
+                extra = $"(default: {opt.DefaultValueDisplay})";
 
             if (label.Length > maxLabelWidth)
                 maxLabelWidth = label.Length;

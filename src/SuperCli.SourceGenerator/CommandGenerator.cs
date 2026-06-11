@@ -17,6 +17,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
     private const string CommandFilterAttributeFullName = "SuperCli.Attributes.CommandFilterAttribute";
     private const string GlobalOptionsAttributeFullName = "SuperCli.Attributes.GlobalOptionsAttribute";
     private const string OptionAttributeFullName = "SuperCli.Attributes.OptionAttribute";
+    private const string CliDescriptionAttributeFullName = "SuperCli.CliDescriptionAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -53,6 +54,24 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 if (string.IsNullOrEmpty(version))
                     options.GlobalOptions.TryGetValue("build_property.AssemblyVersion", out version);
                 return version ?? "";
+            });
+
+        // Read root description from [assembly: CliDescription("...")]
+        var rootDescriptionProvider = context.CompilationProvider
+            .Select((compilation, _) =>
+            {
+                foreach (var attr in compilation.Assembly.GetAttributes())
+                {
+                    if (attr.AttributeClass is null) continue;
+                    var attrName = attr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
+                    if (attrName == CliDescriptionAttributeFullName)
+                    {
+                        if (attr.ConstructorArguments.Length > 0 &&
+                            attr.ConstructorArguments[0].Value is string desc)
+                            return desc;
+                    }
+                }
+                return "";
             });
 
         // decrepated
@@ -179,11 +198,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         // 为所有命令生成帮助文本方法
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider),
+            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider).Combine(rootDescriptionProvider),
             (spc, combined) =>
         {
-            var pair = combined.Left;
-            var version = combined.Right;
+            var rootDescription = combined.Right;
+            var innerCombined = combined.Left;
+            var pair = innerCombined.Left;
+            var version = innerCombined.Right;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
 
@@ -199,7 +220,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
-                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated, globalOpts, version);
+                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated, globalOpts, version, rootDescription);
                 spc.AddSource("CommandHelp.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
@@ -779,6 +800,11 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 defaultValueExpr = initializerExpr.ToString();
             }
 
+            // Compute display-friendly default value for help text (suppress complex expressions)
+            string? defaultValueDisplay = null;
+            if (defaultValueExpr != null && IsSimpleDefaultValue(defaultValueExpr))
+                defaultValueDisplay = defaultValueExpr;
+
             // Flags are never required — they default to false when not present
             if (isFlag)
                 isRequired = false;
@@ -801,10 +827,43 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 IsFlag = isFlag,
                 IsRequired = isRequired,
                 DefaultValueExpr = defaultValueExpr,
+                DefaultValueDisplay = defaultValueDisplay,
                 Description = description,
             });
         }
 
         return model.Options.Count > 0 ? model : null;
+    }
+
+    /// <summary>
+    /// 判断默认值表达式是否为简单字面量（适合在帮助文本中显示）。
+    /// </summary>
+    private static bool IsSimpleDefaultValue(string expr)
+    {
+        var trimmed = expr.Trim();
+        // null, true, false
+        if (trimmed is "null" or "true" or "false") return true;
+        // String literals: "..." or @"..."
+        if (trimmed.StartsWith("\"") || trimmed.StartsWith("@\"")) return true;
+        // Char literals: '...'
+        if (trimmed.StartsWith("'") && trimmed.EndsWith("'") && trimmed.Length <= 3) return true;
+        // Numeric literals: digits, possibly with decimal point, type suffix
+        if (trimmed.Length > 0 && (char.IsDigit(trimmed[0]) || (trimmed[0] == '-' && trimmed.Length > 1 && char.IsDigit(trimmed[1]))))
+        {
+            // Allow digits, decimal point, and type suffixes (f, d, m, l, u, ul)
+            foreach (var c in trimmed.Skip(trimmed[0] == '-' ? 1 : 0))
+                if (!char.IsDigit(c) && c != '.' && c != 'f' && c != 'F' && c != 'd' && c != 'D' && c != 'm' && c != 'M' && c != 'l' && c != 'L' && c != 'u' && c != 'U')
+                    return false;
+            return true;
+        }
+        // Enum values like MyEnum.Value — allow single dot-separated identifier
+        // Both parts must consist entirely of identifier characters (letters, digits, underscores)
+        if (trimmed.Count(c => c == '.') == 1)
+        {
+            var parts = trimmed.Split('.');
+            if (parts.Length == 2 && parts.All(p => p.Length > 0 && p.All(c => char.IsLetterOrDigit(c) || c == '_')))
+                return true;
+        }
+        return false;
     }
 }
