@@ -31,6 +31,15 @@ public static class CommandArgsEmitter
         {
             ns.Name = "SuperCli";
 
+            // 生成共享的 helper 类（只生成一次）
+            ns.Class(cls =>
+            {
+                cls.WithName("ParseArgsHelper")
+                   .WithKeyword("internal")
+                   .WithKeyword("static");
+                EmitHelperMethods(cls);
+            });
+
             foreach (var model in models)
             {
                 if (model is null) continue;
@@ -67,12 +76,6 @@ public static class CommandArgsEmitter
 
                         // HandleAsync 方法
                         cls.Method(m => EmitParseArgsHandleAsync(m, method, sanitizedId, nonExcludedParams));
-
-                        // 只有存在参数才需要辅助方法
-                        if (nonExcludedParams.Count > 0)
-                        {
-                            EmitHelperMethods(cls);
-                        }
                     });
                 }
             }
@@ -200,7 +203,7 @@ public static class CommandArgsEmitter
                     s.Default(d =>
                     {
                         EmitCaseInsensitiveFallbacks(d, nonExcludedParams);
-                        d.AppendLine("ThrowArgumentNameNotFound(name);");
+                        d.AppendLine("ParseArgsHelper.ThrowArgumentNameNotFound(name);");
                         d.AppendLine("break;");
                     });
                 });
@@ -220,7 +223,7 @@ public static class CommandArgsEmitter
                 m.If(cond =>
                 {
                     cond.Condition = $"!arg{i}Parsed";
-                    cond.AppendLine($"ThrowRequiredArgumentNotParsed(\"{nonExcludedParams[i].Name}\");");
+                    cond.AppendLine($"ParseArgsHelper.ThrowRequiredArgumentNotParsed(\"{nonExcludedParams[i].Name}\");");
                 });
             }
         }
@@ -250,7 +253,7 @@ public static class CommandArgsEmitter
             else
             {
                 var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
-                c.AppendLine($"if (!TryIncrementIndex(ref i, commandArgs.Length)) ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
+                c.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
                 c.AppendLine($"else arg{argIndex} = {parseExpr};");
             }
 
@@ -281,7 +284,7 @@ public static class CommandArgsEmitter
                 else
                 {
                     var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
-                    i.AppendLine($"if (!TryIncrementIndex(ref i, commandArgs.Length)) ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
+                    i.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
                     i.AppendLine($"else arg{pi} = {parseExpr};");
                 }
 
@@ -297,39 +300,47 @@ public static class CommandArgsEmitter
 
     private static void EmitHelperMethods(TypeOption cls)
     {
-        cls.Private.Static.Method(m =>
+        cls.Method(m =>
         {
             m.WithName("TryIncrementIndex")
              .WithReturnType("bool")
-             .WithParameters("ref int i", "int length");
+             .WithParameters("ref int i", "int length")
+             .WithKeyword("public")
+             .WithKeyword("static");
 
             m.If(i => { i.Condition = "i + 1 >= length"; })
              .Else(e => { e.AppendLine("i++;"); });
             m.AppendLine("return true;");
         });
 
-        cls.Private.Static.Method(m =>
+        cls.Method(m =>
         {
             m.WithName("ThrowArgumentParseFailed")
-             .WithParameters("string argName", "string value");
+             .WithParameters("string argName", "string value")
+             .WithKeyword("public")
+             .WithKeyword("static");
 
             m.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException(");
             m.AppendLine("    $\"Failed to parse value '{value}' for argument '--{argName}'.\");");
         });
 
-        cls.Private.Static.Method(m =>
+        cls.Method(m =>
         {
             m.WithName("ThrowRequiredArgumentNotParsed")
-             .WithParameters("string argName");
+             .WithParameters("string argName")
+             .WithKeyword("public")
+             .WithKeyword("static");
 
             m.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException(");
             m.AppendLine("    $\"Required argument '--{argName}' was not provided.\");");
         });
 
-        cls.Private.Static.Method(m =>
+        cls.Method(m =>
         {
             m.WithName("ThrowArgumentNameNotFound")
-             .WithParameters("string name");
+             .WithParameters("string name")
+             .WithKeyword("public")
+             .WithKeyword("static");
 
             m.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException(");
             m.AppendLine("    $\"Unknown argument '{name}'.\");");
