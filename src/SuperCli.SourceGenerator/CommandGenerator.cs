@@ -384,7 +384,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 MethodName = method.Name,
                 ContainingType = model.ContainingType,
                 Summary = "",
-                Location = method.Locations.FirstOrDefault()
+                Location = method.Locations.FirstOrDefault(),
+                ReturnType = method.ReturnType.ToDisplayString(FullyQualifiedFormat),
             };
 
             // 从方法语法节点提取 XML 文档

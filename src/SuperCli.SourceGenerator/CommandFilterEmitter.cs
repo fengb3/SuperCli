@@ -67,7 +67,7 @@ public static class CommandFilterEmitter
         var userFilters = model.ClassFilters.Concat(method.Filters).ToList();
 
         m.WithName($"LoadFiltersAndCall_{sanitizedId}")
-         .WithReturnType("async Task")
+         .WithReturnType("async Task<int>")
          .WithParameters(
              "IServiceProvider sp",
              "CommandExecuteContext context")
@@ -102,5 +102,6 @@ public static class CommandFilterEmitter
         }
 
         m.AppendLine("await next(context);");
+        m.AppendLine("return context.ExitCode;");
     }
 }

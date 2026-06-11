@@ -56,15 +56,17 @@ public static class CommandExtensionEmitter
     /// 生成单个扩展方法。
     /// <para>
     /// 从 <c>context.ParsedArgs</c> 取出对应 Args 实例，unboxing 后映射到方法参数，调用原始方法。
+    /// 支持四种返回类型：void、int、Task、Task&lt;int&gt;。
     /// </para>
     /// </summary>
     private static void EmitExtensionMethod(MethodOption m, CommandMethodModel method, string containingType)
     {
         var sanitizedId = method.Id.Replace('.', '_');
         var nonExcludedParams = method.Parameters.Where(p => !p.IsExcluded).ToList();
-        
+        var returnType = method.ReturnType;
+
         m.WithName($"ParseCommandArgsAndCall_{sanitizedId}")
-         .WithReturnType("Task")
+         .WithReturnType("async Task")
          .WithParameters(
              $"this global::{containingType} instance",
              "CommandExecuteContext context")
@@ -76,8 +78,24 @@ public static class CommandExtensionEmitter
 
         // 构建方法调用参数
         var invokeArgs = BuildInvocationArgs(method, nonExcludedParams);
-        m.AppendLine($"instance.{method.MethodName}({string.Join(", ", invokeArgs)});");
-        m.AppendLine("return Task.CompletedTask;");
+        var invocation = $"instance.{method.MethodName}({string.Join(", ", invokeArgs)})";
+
+        if (returnType == "System.Int32")
+        {
+            m.AppendLine($"context.ExitCode = {invocation};");
+        }
+        else if (returnType == "System.Threading.Tasks.Task")
+        {
+            m.AppendLine($"await {invocation};");
+        }
+        else if (returnType == "System.Threading.Tasks.Task<int>" || returnType == "System.Threading.Tasks.Task`1")
+        {
+            m.AppendLine($"context.ExitCode = await {invocation};");
+        }
+        else // void or unknown
+        {
+            m.AppendLine($"{invocation};");
+        }
     }
 
     private static List<string> BuildInvocationArgs(
