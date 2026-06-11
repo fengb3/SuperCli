@@ -11,6 +11,7 @@
         <Version>0.0.0.6</Version>
         <Description>A .NET source-generator-based CLI framework. Zero runtime reflection.</Description>
         <PackageTags>cli;source-generator;command-line</PackageTags>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
     </PropertyGroup>
 
     <ItemGroup>
@@ -28,6 +29,7 @@
 
     <!-- 将源生成器 DLL 打入 NuGet 包的 analyzers/dotnet/cs/ 目录 -->
     <ItemGroup>
+      <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
       <None Include="..\SuperCli.SourceGenerator\bin\$(Configuration)\netstandard2.0\SuperCli.SourceGenerator.dll"
             Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
       <None Include="$(PkgFengb3_EasyCodeBuilder)\lib\netstandard2.0\EasyCodeBuilder.dll"
