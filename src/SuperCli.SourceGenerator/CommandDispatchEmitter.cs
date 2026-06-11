@@ -166,10 +166,6 @@ public static class CommandDispatchEmitter
             {
                 i.AppendLine($"Console.WriteLine(\"{version}\");");
             }
-            else
-            {
-                i.AppendLine("Console.WriteLine(System.Reflection.Assembly.GetEntryAssembly()?.GetName()?.Version?.ToString() ?? \"\");");
-            }
             i.AppendLine("return;");
         });
         m.AppendLine();
