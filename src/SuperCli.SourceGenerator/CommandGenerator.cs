@@ -50,6 +50,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             .Select((options, _) =>
             {
                 options.GlobalOptions.TryGetValue("build_property.Version", out var version);
+                if (string.IsNullOrEmpty(version))
+                    options.GlobalOptions.TryGetValue("build_property.AssemblyVersion", out version);
                 return version ?? "";
             });
 
@@ -71,13 +73,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
             if (models.IsDefaultOrEmpty)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN002", "SourceGenerator Info", "No command classes found. Models count: {0}", "SuperCli", DiagnosticSeverity.Warning, true),
+                    new DiagnosticDescriptor("SCGEN002", "SourceGenerator Info", "No command classes found. Models count: {0}", "SuperCli", DiagnosticSeverity.Hidden, true),
                     Location.None, models.Length.ToString()));
                 return;
             }
 
             spc.ReportDiagnostic(Diagnostic.Create(
-                new DiagnosticDescriptor("SCGEN003", "SourceGenerator Info", "Found {0} command class models", "SuperCli", DiagnosticSeverity.Warning, true),
+                new DiagnosticDescriptor("SCGEN003", "SourceGenerator Info", "Found {0} command class models", "SuperCli", DiagnosticSeverity.Hidden, true),
                 Location.None, models.Length.ToString()));
 
             var seenTypes = new HashSet<string>();
@@ -89,7 +91,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             {
                 var source = CommandExtensionEmitter.EmitAllExtensionMethods(deduplicated);
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN004", "SourceGenerator Info", "Generated CommandExtensions, source length: {0}", "SuperCli", DiagnosticSeverity.Warning, true),
+                    new DiagnosticDescriptor("SCGEN004", "SourceGenerator Info", "Generated CommandExtensions, source length: {0}", "SuperCli", DiagnosticSeverity.Hidden, true),
                     Location.None, source.Length.ToString()));
                 spc.AddSource("CommandExtensions.g.cs", SourceText.From(source, Encoding.UTF8));
             }

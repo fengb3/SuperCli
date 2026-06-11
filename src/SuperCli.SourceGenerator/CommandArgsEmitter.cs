@@ -54,6 +54,8 @@ public static class CommandArgsEmitter
                                 f.WithName(param.Name)
                                  .WithType(param.FullyQualifiedType)
                                  .WithKeyword("public");
+                                if (param.IsReferenceType)
+                                    f.WithInitializer("null!");
                             });
                         }
                     });
