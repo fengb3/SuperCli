@@ -1,5 +1,7 @@
 # SuperCli
 
+[![NuGet](https://img.shields.io/nuget/v/SuperCli.svg)](https://www.nuget.org/packages/SuperCli/) [![NuGet Downloads](https://img.shields.io/nuget/dt/SuperCli.svg)](https://www.nuget.org/packages/SuperCli/) [![License](https://img.shields.io/github/license/fengb3/SuperCli.svg)](https://github.com/fengb3/SuperCli/blob/master/LICENSE)
+
 A .NET 10 source-generator-based CLI framework. All command routing and argument parsing is generated at compile time — **zero runtime reflection**.
 
 ## Install
