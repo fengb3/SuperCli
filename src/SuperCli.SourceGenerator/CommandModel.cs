@@ -86,6 +86,12 @@ public sealed class ParameterModel
     public bool IsExcluded { get; set; }
 
     /// <summary>
+    /// 指示该参数是否为位置参数（标记了 <c>[Argument]</c> attribute）。
+    /// 位置参数可以按位置传值，也可以通过 --name 传值。
+    /// </summary>
+    public bool IsPositional { get; set; }
+
+    /// <summary>
     /// 指示该参数的类型是否为引用类型。
     /// <para>
     /// 用于在生成参数解析代码时区分处理逻辑：引用类型参数在未提供时

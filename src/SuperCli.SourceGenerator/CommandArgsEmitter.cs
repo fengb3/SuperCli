@@ -135,11 +135,24 @@ public static class CommandArgsEmitter
             }
         }
 
+        // Separate positional and named params
+        var positionalParams = new List<(int argIndex, ParameterModel param)>();
+        for (int pi = 0; pi < nonExcludedParams.Count; pi++)
+        {
+            if (nonExcludedParams[pi].IsPositional)
+                positionalParams.Add((pi, nonExcludedParams[pi]));
+        }
+
         // Step 3: for 循环 + switch 解析参数
         if (nonExcludedParams.Count > 0)
         {
             m.AppendLine();
             m.AppendLine("var commandArgs = commandArgsMemory.Span;");
+
+            if (positionalParams.Count > 0)
+            {
+                m.AppendLine("var positionalIndex = 0;");
+            }
 
             m.For(f =>
             {
@@ -150,6 +163,38 @@ public static class CommandArgsEmitter
                 f.AppendLine("var name = commandArgs[i];");
                 f.AppendLine();
 
+                // Positional argument handling (before named args switch)
+                if (positionalParams.Count > 0)
+                {
+                    f.If(positionalIf =>
+                    {
+                        positionalIf.Condition = $"!name.StartsWith(\"-\") && positionalIndex < {positionalParams.Count}";
+
+                        positionalIf.Switch(sw =>
+                        {
+                            sw.WithExpression("positionalIndex");
+                            for (int j = 0; j < positionalParams.Count; j++)
+                            {
+                                var (argIdx, param) = positionalParams[j];
+                                sw.Case(c =>
+                                {
+                                    c.Value = $"{j}";
+                                    var parseExpr = GetParseExpression(param.SpecialType, "name");
+                                    c.AppendLine($"arg{argIdx} = {parseExpr};");
+                                    if (param.IsRequired)
+                                        c.AppendLine($"arg{argIdx}Parsed = true;");
+                                    c.AppendLine("break;");
+                                });
+                            }
+                        });
+
+                        positionalIf.AppendLine("positionalIndex++;");
+                        positionalIf.AppendLine("continue;");
+                    });
+                    f.AppendLine();
+                }
+
+                // Named argument handling (existing switch)
                 f.Switch(s =>
                 {
                     s.WithExpression("name");

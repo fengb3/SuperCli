@@ -54,6 +54,20 @@ internal partial class CalcCommand
     }
 
     /// <summary>
+    /// Echoes a message back to the console, optionally repeating it.
+    /// Demonstrates positional argument support.
+    /// </summary>
+    /// <param name="message">The message to echo back.</param>
+    /// <param name="count">Number of times to repeat the message.</param>
+    /// <example>calc echo hello --count 3</example>
+    [Command("echo")]
+    public void Echo([Argument] string message, int count = 1)
+    {
+        for (int i = 0; i < count; i++)
+            Console.WriteLine(message);
+    }
+
+    /// <summary>
     /// Divides the first integer by the second and prints the quotient as a double-precision result.
     /// Beware: dividing by zero will produce <see cref="double.PositiveInfinity"/> or <see cref="double.NegativeInfinity"/>.
     /// </summary>
