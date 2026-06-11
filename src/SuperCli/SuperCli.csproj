@@ -11,11 +11,6 @@
         <Version>0.0.0.5</Version>
         <Description>A .NET source-generator-based CLI framework. Zero runtime reflection.</Description>
         <PackageTags>cli;source-generator;command-line</PackageTags>
-
-        <!-- 将源生成器打入 analyzers/ 目录 -->
-        <TargetsForTfmSpecificContentInPackage>
-            $(TargetsForTfmSpecificContentInPackage);PackSourceGenerator
-        </TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <ItemGroup>
@@ -25,20 +20,18 @@
                         GeneratePathProperty="true" PrivateAssets="all" />
     </ItemGroup>
 
-    <!-- 构建源生成器并将其 DLL 打入 NuGet 包的 analyzers/dotnet/cs/ 目录 -->
-    <Target Name="PackSourceGenerator" BeforeTargets="GenerateNuspec" DependsOnTargets="Build">
-        <!-- 先 Restore 再 Build，确保生成器项目的依赖已还原 -->
-        <MSBuild Projects="..\SuperCli.SourceGenerator\SuperCli.SourceGenerator.csproj"
-                 Targets="Restore;Build"
-                 Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0" />
-        <ItemGroup>
-            <TfmSpecificPackageFile
-                Include="..\SuperCli.SourceGenerator\bin\$(Configuration)\netstandard2.0\SuperCli.SourceGenerator.dll"
-                PackagePath="analyzers/dotnet/cs" />
-            <TfmSpecificPackageFile
-                Include="$(PkgFengb3_EasyCodeBuilder)/lib/netstandard2.0/EasyCodeBuilder.dll"
-                PackagePath="analyzers/dotnet/cs" />
-        </ItemGroup>
-    </Target>
+    <!-- 引用源生成器项目，构建时自动先构建生成器（替代 MSBuild Task 方式） -->
+    <ItemGroup>
+      <ProjectReference Include="..\SuperCli.SourceGenerator\SuperCli.SourceGenerator.csproj"
+                        ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <!-- 将源生成器 DLL 打入 NuGet 包的 analyzers/dotnet/cs/ 目录 -->
+    <ItemGroup>
+      <None Include="..\SuperCli.SourceGenerator\bin\$(Configuration)\netstandard2.0\SuperCli.SourceGenerator.dll"
+            Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+      <None Include="$(PkgFengb3_EasyCodeBuilder)\lib\netstandard2.0\EasyCodeBuilder.dll"
+            Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
 
 </Project>
