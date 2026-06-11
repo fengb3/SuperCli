@@ -27,9 +27,9 @@
 
     <!-- 构建源生成器并将其 DLL 打入 NuGet 包的 analyzers/dotnet/cs/ 目录 -->
     <Target Name="PackSourceGenerator" BeforeTargets="GenerateNuspec" DependsOnTargets="Build">
-        <!-- 不传 TargetFramework，让生成器用自己的 netstandard2.0 -->
+        <!-- 先 Restore 再 Build，确保生成器项目的依赖已还原 -->
         <MSBuild Projects="..\SuperCli.SourceGenerator\SuperCli.SourceGenerator.csproj"
-                 Targets="Build"
+                 Targets="Restore;Build"
                  Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0" />
         <ItemGroup>
             <TfmSpecificPackageFile
