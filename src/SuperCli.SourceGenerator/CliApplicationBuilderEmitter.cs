@@ -116,7 +116,7 @@ public static class CliApplicationBuilderEmitter
                 // Run 方法
                 cls.Method(m =>
                 {
-                    m.WithName("Run")
+                    m.WithName("RunAsync")
                      .WithReturnType("async Task<int>")
                      .WithParameters("string[] args")
                      .WithKeyword("public");

@@ -5,7 +5,7 @@ using SuperCli;
 
 var builder = CliApplication.CreateBuilder();
 var app = builder.Build();
-return await app.Run(args);
+return await app.RunAsync(args);
 
 public class LoggingFilter : ICommandFilter
 {
