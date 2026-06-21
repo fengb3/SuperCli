@@ -88,7 +88,7 @@ public static class CommandFilterEmitter
 
         // Step 4: 构建 filter 调用链
         m.AppendLine();
-        m.AppendLine($"var next = instance.ParseCommandArgsAndCall_{sanitizedId};");
+        m.AppendLine($"Func<CommandExecuteContext, Task> next = (ctx) => instance.ParseCommandArgsAndCall_{sanitizedId}(ctx, sp);");
 
         // ParseArgsFilter 最内层（最先 wrap，紧贴最终调用）
         m.AppendLine("var prev_parse = next;");
