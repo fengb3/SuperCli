@@ -2,23 +2,24 @@
 <!--
   SuperCli.targets — auto-imported by projects that reference the SuperCli NuGet package.
   Installs / refreshes the AI-agent skill (for Claude Code and any agent reading .agents/skills)
-  into the consuming project on build — no network needed (the skill ships inside the package):
+  into the consuming solution/project on build — no network needed (the skill ships inside the package):
 
-    $(MSBuildProjectDirectory)\.agents\skills\supercli   <- canonical home (refreshed each build)
-    $(MSBuildProjectDirectory)\.claude\skills\supercli    <- link to the above
-                                                            (directory junction on Windows — no
-                                                             elevation needed; symlink elsewhere)
+    <root>\.agents\skills\supercli   <- canonical home (refreshed each build)
+    <root>\.claude\skills\supercli    <- link to the above
+                                      (directory junction on Windows — no elevation needed;
+                                       symlink elsewhere)
+
+  <root> is the SOLUTION directory when building via a .sln/.slnx (resolved at run time so a
+  multi-project solution installs once at the root, not per project), else the project directory.
+  Override with an absolute SuperCliSkillRoot.
 
   Opt out with:  <SuperCliInstallSkill>false</SuperCliInstallSkill>
-  The bundled skill lives at:  $(MSBuildThisFileDirectory)skill\supercli\
 -->
 <Project>
 
   <PropertyGroup>
     <SuperCliInstallSkill Condition="'$(SuperCliInstallSkill)' == ''">true</SuperCliInstallSkill>
-    <_SuperCliSkillSrc   Condition="'$(_SuperCliSkillSrc)' == ''">$(MSBuildThisFileDirectory)skill\supercli</_SuperCliSkillSrc>
-    <_SuperCliSkillDst   Condition="'$(_SuperCliSkillDst)' == ''">$(MSBuildProjectDirectory)\.agents\skills\supercli</_SuperCliSkillDst>
-    <_SuperCliSkillLink  Condition="'$(_SuperCliSkillLink)' == ''">$(MSBuildProjectDirectory)\.claude\skills\supercli</_SuperCliSkillLink>
+    <_SuperCliSkillSrc Condition="'$(_SuperCliSkillSrc)' == ''">$(MSBuildThisFileDirectory)skill\supercli</_SuperCliSkillSrc>
   </PropertyGroup>
 
   <Target Name="SuperCliInstallSkill"
@@ -26,6 +27,18 @@
           Condition="'$(SuperCliInstallSkill)' == 'true'
                       And '$(DesignTimeBuild)' != 'true'
                       And Exists('$(_SuperCliSkillSrc)')">
+
+    <!-- Resolve the install root AT RUN TIME. $(SolutionDir) is populated by the solution
+         driver for every project during a solution build; reading it here (not at project
+         evaluation) ensures all projects agree on the solution root. -->
+    <PropertyGroup>
+      <_SuperCliSkillRoot Condition="'$(_SuperCliSkillRoot)' == '' And '$(SuperCliSkillRoot)' != ''">$(SuperCliSkillRoot)</_SuperCliSkillRoot>
+      <_SuperCliSkillRoot Condition="'$(_SuperCliSkillRoot)' == '' And '$(SolutionDir)' != '' And '$(SolutionDir)' != '*Undefined*'">$(SolutionDir)</_SuperCliSkillRoot>
+      <_SuperCliSkillRoot Condition="'$(_SuperCliSkillRoot)' == ''">$(MSBuildProjectDirectory)</_SuperCliSkillRoot>
+      <_SuperCliSkillRoot>$([System.IO.Path]::TrimEndingDirectorySeparator('$(_SuperCliSkillRoot)'))</_SuperCliSkillRoot>
+      <_SuperCliSkillDst>$(_SuperCliSkillRoot)\.agents\skills\supercli</_SuperCliSkillDst>
+      <_SuperCliSkillLink>$(_SuperCliSkillRoot)\.claude\skills\supercli</_SuperCliSkillLink>
+    </PropertyGroup>
 
     <ItemGroup>
       <_SuperCliSkillFiles Include="$(_SuperCliSkillSrc)\**\*" />
@@ -37,7 +50,7 @@
           SkipUnchangedFiles="true" />
 
     <!-- Link into .claude/skills once (only if nothing is there yet — never clobbers user files). -->
-    <MakeDir Directories="$(MSBuildProjectDirectory)\.claude\skills" />
+    <MakeDir Directories="$(_SuperCliSkillRoot)\.claude\skills" />
     <Exec Condition="!Exists('$(_SuperCliSkillLink)') And $([MSBuild]::IsOsPlatform('Windows'))"
           Command="cmd /c mklink /J &quot;$(_SuperCliSkillLink)&quot; &quot;$(_SuperCliSkillDst)&quot;"
           IgnoreExitCode="true" />
