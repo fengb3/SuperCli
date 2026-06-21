@@ -262,35 +262,31 @@ The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.
 ## AI Agent Skill (Claude Code + others)
 
 SuperCli ships a skill that teaches AI coding agents (Claude Code, and any agent that reads
-`.agents/skills/`) how to use the framework while you build your CLI.
-
-The installer places the skill in **`.agents/skills/supercli/`** (a shared, agent-agnostic home)
-and **links** it into **`.claude/skills/supercli`** so Claude Code picks it up automatically.
-Linking is cross-OS safe: a relative symlink on Linux/macOS, a directory junction on Windows
-(no admin/Dev Mode needed), and a plain copy as a last resort.
-
-**bash / macOS / Linux / Git Bash** (installs into the current directory):
+`.agents/skills/`) how to use the framework while you build your CLI. **No installer or script is
+needed — just add the package:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/fengb3/SuperCli/master/skill/install-skill.sh | bash
+dotnet add package SuperCli
 ```
 
-into a specific project:
+On your next `dotnet build`, the skill is dropped into **`.agents/skills/supercli/`** at the
+solution root (or the project directory for single-project builds) and **linked** into
+**`.claude/skills/supercli`** so Claude Code picks it up automatically; other agents read
+`.agents/` directly. No network call, no manual step. Linking is cross-OS safe: a directory
+junction on Windows (no admin/Dev Mode needed), a symlink elsewhere, copy as a last resort.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/fengb3/SuperCli/master/skill/install-skill.sh \
-  | bash -s -- ./my-project
-```
+The skill re-syncs on every build, so **upgrading the package also updates the skill** — no
+re-install required.
 
-**PowerShell (Windows):**
+**Options** (set as MSBuild properties in any referencing project):
 
-```powershell
-irm https://raw.githubusercontent.com/fengb3/SuperCli/master/skill/install-skill.ps1 | iex
-```
+| Property | Default | Effect |
+| --- | --- | --- |
+| `SuperCliInstallSkill` | `true` | Set to `false` to opt out of auto-install/refresh. |
+| `SuperCliSkillRoot` | solution dir | Override the install location with an absolute path. |
 
-The `supercli` skill is then available the next time you start the agent in that project. Pin a
-version with `SUPERCLI_SKILL_REF` (branch or tag), or point at a mirror/local server with
-`SUPERCLI_SKILL_BASE`.
+> The repo also bundles standalone `skill/install-skill.sh` / `install-skill.ps1` scripts if you
+> ever need to install the skill into a project that doesn't reference the package.
 
 ## License
 
