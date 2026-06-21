@@ -42,8 +42,17 @@ $ClaudeDir  = Join-Path $Project ".claude\skills"
 $ClaudeLink = Join-Path $ClaudeDir "supercli"                # link for Claude Code
 
 $Files = @(
-  "SKILL.md","getting-started.md","commands.md","arguments.md","global-options.md",
-  "filters.md","output-formatting.md","help-version.md","di.md","aot.md","architecture.md"
+  "SKILL.md",
+  "references/getting-started.md",
+  "references/commands.md",
+  "references/arguments.md",
+  "references/global-options.md",
+  "references/filters.md",
+  "references/output-formatting.md",
+  "references/help-version.md",
+  "references/di.md",
+  "references/aot.md",
+  "references/architecture.md"
 )
 
 New-Item -ItemType Directory -Force -Path $AgentsDir | Out-Null
@@ -54,8 +63,11 @@ Write-Host "  canonical : $AgentsDir"
 Write-Host
 
 foreach ($f in $Files) {
+  $dest = Join-Path $AgentsDir $f
+  $parent = Split-Path $dest -Parent
+  if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
   try {
-    Invoke-WebRequest -Uri "$Base/$f" -OutFile (Join-Path $AgentsDir $f) -UseBasicParsing
+    Invoke-WebRequest -Uri "$Base/$f" -OutFile $dest -UseBasicParsing
     Write-Host "  ok  $f"
   } catch {
     Write-Host "  FAIL $f  ($($_.Exception.Message))" -ForegroundColor Red

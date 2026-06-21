@@ -39,8 +39,17 @@ CLAUDE_LINK="${CLAUDE_DIR}/supercli"                   # link for Claude Code
 REL_TARGET="../../.agents/skills/supercli"             # relative path: .claude/skills/ -> .agents/skills/supercli
 
 FILES=(
-  "SKILL.md" "getting-started.md" "commands.md" "arguments.md" "global-options.md"
-  "filters.md" "output-formatting.md" "help-version.md" "di.md" "aot.md" "architecture.md"
+  "SKILL.md"
+  "references/getting-started.md"
+  "references/commands.md"
+  "references/arguments.md"
+  "references/global-options.md"
+  "references/filters.md"
+  "references/output-formatting.md"
+  "references/help-version.md"
+  "references/di.md"
+  "references/aot.md"
+  "references/architecture.md"
 )
 
 command -v curl >/dev/null 2>&1 || { echo "ERROR: curl is required." >&2; exit 1; }
@@ -53,7 +62,9 @@ echo
 
 for file in "${FILES[@]}"; do
   url="${BASE_URL}/${file}"
-  if curl -fsSL "$url" -o "${AGENTS_DIR}/${file}"; then
+  dest="${AGENTS_DIR}/${file}"
+  mkdir -p "$(dirname "$dest")"
+  if curl -fsSL "$url" -o "$dest"; then
     echo "  ok  ${file}"
   else
     echo "  FAIL ${file}  (GET ${url})" >&2
