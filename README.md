@@ -259,6 +259,39 @@ dotnet run --project src/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --
 
 The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.0` for Roslyn compatibility. If the DLL gets locked by `CSharpLanguageServer` during build, kill the process and retry.
 
+## AI Agent Skill (Claude Code + others)
+
+SuperCli ships a skill that teaches AI coding agents (Claude Code, and any agent that reads
+`.agents/skills/`) how to use the framework while you build your CLI.
+
+The installer places the skill in **`.agents/skills/supercli/`** (a shared, agent-agnostic home)
+and **links** it into **`.claude/skills/supercli`** so Claude Code picks it up automatically.
+Linking is cross-OS safe: a relative symlink on Linux/macOS, a directory junction on Windows
+(no admin/Dev Mode needed), and a plain copy as a last resort.
+
+**bash / macOS / Linux / Git Bash** (installs into the current directory):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fengb3/SuperCli/master/skill/install-skill.sh | bash
+```
+
+into a specific project:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fengb3/SuperCli/master/skill/install-skill.sh \
+  | bash -s -- ./my-project
+```
+
+**PowerShell (Windows):**
+
+```powershell
+irm https://raw.githubusercontent.com/fengb3/SuperCli/master/skill/install-skill.ps1 | iex
+```
+
+The `supercli` skill is then available the next time you start the agent in that project. Pin a
+version with `SUPERCLI_SKILL_REF` (branch or tag), or point at a mirror/local server with
+`SUPERCLI_SKILL_BASE`.
+
 ## License
 
 MIT

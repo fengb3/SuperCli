@@ -8,7 +8,7 @@
         <!-- NuGet 包元数据 -->
         <IsPackable>true</IsPackable>
         <PackageId>SuperCli</PackageId>
-        <Version>0.1.0.0</Version>
+        <Version>0.1.1</Version>
         <Description>A .NET source-generator-based CLI framework. Zero runtime reflection.</Description>
         <PackageTags>cli;source-generator;command-line</PackageTags>
         <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -34,6 +34,15 @@
             Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
       <None Include="$(PkgFengb3_EasyCodeBuilder)\lib\netstandard2.0\EasyCodeBuilder.dll"
             Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+
+    <!-- AI-agent skill: ship the installer target + skill files in build\ so a consuming
+         project gets the skill dropped into .agents/skills/ (+ linked into .claude/skills/)
+         automatically on first build. See build/SuperCli.targets. -->
+    <ItemGroup>
+      <None Include="build\SuperCli.targets" Pack="true" PackagePath="build\" Visible="false" />
+      <None Include="..\..\skill\supercli\**\*"
+            Pack="true" PackagePath="build\skill\supercli\" Visible="false" />
     </ItemGroup>
 
 </Project>
