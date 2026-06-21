@@ -109,6 +109,10 @@ public static class CliApplicationBuilderEmitter
                         m.AppendLine($"builder.Services.AddSingleton<global::{globalOptions.ContainingType}>();");
                     }
 
+                    // Register the generated IOutputFormatter implementation (always available)
+                    m.AppendLine();
+                    m.AppendLine("builder.Services.AddSingleton<global::SuperCli.IOutputFormatter, global::SuperCli.OutputFormatterImpl>();");
+
                     m.AppendLine();
                     m.AppendLine("return builder;");
                 });
@@ -121,24 +125,33 @@ public static class CliApplicationBuilderEmitter
                      .WithParameters("string[] args")
                      .WithKeyword("public");
 
-                    // Parse global options before dispatch
-                    if (globalOptions is not null)
-                    {
-                        m.AppendLine($"var globalOpts = _serviceProvider.GetRequiredService<global::{globalOptions.ContainingType}>();");
-                        m.AppendLine("var remainingArgs = GlobalOptionsParser.ParseAndStrip(args, globalOpts);");
-                        m.AppendLine();
-                    }
-
+                    // Cancellation handler registered before parsing (so Ctrl+C during dispatch cancels)
+                    // and deregistered in `finally` — a host that outlives RunAsync must never invoke the
+                    // disposed cts via the captured lambda.
                     m.AppendLine("using var cts = new CancellationTokenSource();");
-                    m.AppendLine("Console.CancelKeyPress += (_, e) =>");
+                    m.AppendLine("ConsoleCancelEventHandler cancelHandler = (_, e) =>");
                     m.AppendLine("{");
                     m.AppendLine("    e.Cancel = true;");
                     m.AppendLine("    cts.Cancel();");
                     m.AppendLine("};");
-                    m.AppendLine();
-                    m.AppendLine("using var scope = _serviceProvider.CreateScope();");
+                    m.AppendLine("Console.CancelKeyPress += cancelHandler;");
+
+                    // Parse --output + global options, then dispatch — all inside try so an
+                    // ArgumentParseException (bad --output value / missing required global option)
+                    // is reported to stderr with exit code 1 instead of crashing unhandled.
                     m.AppendLine("try");
                     m.AppendLine("{");
+                    m.AppendLine("    var execCtx = _serviceProvider.GetRequiredService<CommandExecuteContext>();");
+                    m.AppendLine("    var argsAfterOutput = OutputOptionsParser.ParseAndStrip(args, execCtx);");
+
+                    // Parse user global options before dispatch
+                    if (globalOptions is not null)
+                    {
+                        m.AppendLine($"    var globalOpts = _serviceProvider.GetRequiredService<global::{globalOptions.ContainingType}>();");
+                        m.AppendLine("    var remainingArgs = GlobalOptionsParser.ParseAndStrip(argsAfterOutput, globalOpts);");
+                    }
+
+                    m.AppendLine("    using var scope = _serviceProvider.CreateScope();");
 
                     if (globalOptions is not null)
                     {
@@ -146,7 +159,7 @@ public static class CliApplicationBuilderEmitter
                     }
                     else
                     {
-                        m.AppendLine("    return await CommandDispatcher.Dispatch(scope.ServiceProvider, args, cts.Token);");
+                        m.AppendLine("    return await CommandDispatcher.Dispatch(scope.ServiceProvider, argsAfterOutput, cts.Token);");
                     }
 
                     m.AppendLine("}");
@@ -170,6 +183,10 @@ public static class CliApplicationBuilderEmitter
                     m.AppendLine("{");
                     m.AppendLine("    Console.Error.WriteLine(ex.Message);");
                     m.AppendLine("    return 1;");
+                    m.AppendLine("}");
+                    m.AppendLine("finally");
+                    m.AppendLine("{");
+                    m.AppendLine("    Console.CancelKeyPress -= cancelHandler;");
                     m.AppendLine("}");
                 });
             });

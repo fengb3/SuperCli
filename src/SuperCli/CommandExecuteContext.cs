@@ -11,7 +11,14 @@ public class CommandExecuteContext
     public CancellationToken CancellationToken { get; set; }
 
     public object? ParsedArgs { get; set; }
-    
+
+    /// <summary>
+    /// The active output format (<c>"json"</c>, <c>"markdown"</c>, ...) set by the framework
+    /// while parsing the global <c>--output</c> option. Defaults to <c>"json"</c>.
+    /// Read by <see cref="IOutputFormatter"/> at serialization time.
+    /// </summary>
+    public string OutputFormat { get; set; } = "json";
+
     public Dictionary<string, object > Items { get; } = new();
 
     public int ExitCode { get; set; }

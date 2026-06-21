@@ -190,6 +190,7 @@ public static class CommandHelpEmitter
         sb.AppendLine("Options:");
         sb.AppendLine("  -?, -h, --help  Show help and usage information");
         sb.AppendLine("  --version       Show version information");
+        sb.AppendLine("  --output <format>  Output format: json or markdown (default: json)");
 
         // Global Options section
         if (globalOptionsHelp is not null)
@@ -339,10 +340,13 @@ public static class CommandHelpEmitter
                 paramLines.Add((label, desc, extra));
             }
 
-            // Account for the help line width
+            // Account for the help and output line widths
             var helpLabel = "  -?, -h, --help";
+            var outputLabel = "  --output <format>";
             if (helpLabel.Length > maxNameWidth)
                 maxNameWidth = helpLabel.Length;
+            if (outputLabel.Length > maxNameWidth)
+                maxNameWidth = outputLabel.Length;
 
             foreach (var (label, desc, extra) in paramLines)
             {
@@ -356,12 +360,16 @@ public static class CommandHelpEmitter
             // Always append the help option line
             var helpPadding = new string(' ', maxNameWidth - helpLabel.Length + 2);
             sb.AppendLine($"{helpLabel}{helpPadding}Show help and usage information");
+
+            var outputPadding = new string(' ', maxNameWidth - outputLabel.Length + 2);
+            sb.AppendLine($"{outputLabel}{outputPadding}Output format: json or markdown (default: json)");
         }
         else
         {
             sb.AppendLine();
             sb.AppendLine("Options:");
             sb.AppendLine("  -?, -h, --help  Show help and usage information");
+            sb.AppendLine("  --output <format>  Output format: json or markdown (default: json)");
         }
 
         // Global Options section
@@ -431,6 +439,7 @@ public static class CommandHelpEmitter
         sb.AppendLine();
         sb.AppendLine("Options:");
         sb.AppendLine("  -?, -h, --help  Show help and usage information");
+        sb.AppendLine("  --output <format>  Output format: json or markdown (default: json)");
 
         // Global Options section
         if (globalOptionsHelp is not null)
