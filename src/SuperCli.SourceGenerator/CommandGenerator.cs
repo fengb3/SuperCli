@@ -970,6 +970,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 ElementIsScalar = elemType is not null && IsScalarType(elemType),
                 ElementSpecialType = effectiveElem?.SpecialType ?? SpecialType.None,
                 ElementIsEnum = effectiveElem is not null && effectiveElem.TypeKind == TypeKind.Enum,
+                IsRawJson = IsRawJsonType(propType),
             });
         }
 
@@ -1060,7 +1061,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
         {
             var cp = new OutputClosureProperty { Name = prop.Name };
 
-            if (prop.IsScalar)
+            if (prop.IsRawJson)
+            {
+                // Raw JSON passthrough (System.Text.Json.JsonElement) — a distinct kind emitted via
+                // GetRawText(); must be classified here, before IsScalar, so it never reaches the
+                // nested-[Output]/SCOUT001 path.
+                cp.IsRawJson = true;
+            }
+            else if (prop.IsScalar)
             {
                 cp.IsScalar = true;
                 cp.SpecialType = prop.SpecialType;
@@ -1168,6 +1176,19 @@ public sealed class CommandGenerator : IIncrementalGenerator
                                                   or "System.Guid"
                                                   or "System.TimeSpan"
         };
+    }
+
+    /// <summary>
+    /// 判断类型是否为原始 JSON 透传类型 <c>System.Text.Json.JsonElement</c>。
+    /// <para>
+    /// <see cref="JsonElement"/> 的 <see cref="SpecialType"/> 为 <see cref="SpecialType.None"/>，无法用
+    /// <see cref="SpecialType"/> 匹配，因此按完全限定 display string 识别（与 DateTimeOffset/Guid/TimeSpan 同款处理）。
+    /// 仅匹配非空 <c>JsonElement</c>（struct 本身已能表示 null/undefined，无需 <c>Nullable&lt;T&gt;</c>）。
+    /// </para>
+    /// </summary>
+    private static bool IsRawJsonType(ITypeSymbol type)
+    {
+        return type.ToDisplayString(FullyQualifiedFormat) == "System.Text.Json.JsonElement";
     }
 
     /// <summary>

@@ -95,4 +95,48 @@ public class OutputTests
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("2 + 3 = 5", result.Stdout);
     }
+
+    [Fact]
+    public async Task Record_List_Json_RawJsonPassthrough()
+    {
+        // RecordInfo.Fields is a System.Text.Json.JsonElement, emitted via GetRawText() so the native
+        // JSON type (object/array/number/bool) survives verbatim — NOT re-stringified/double-encoded.
+        var result = await CliRunner.RunAsync("record", "list", "--output", "json");
+        Assert.Equal(0, result.ExitCode);
+
+        // Object with non-ASCII keys; number (30) and bool (true) are bare, not quoted. These verbatim
+        // substrings would NOT match if the value were double-encoded (its inner quotes would be escaped).
+        Assert.Contains("""{"姓名":"张三","年龄":30,"复选框":true,"多选":["选项1","选项2"]}""", result.Stdout);
+        // Nested object + fractional number stay native.
+        Assert.Contains("""{"score":98.5,"tags":["a","b"],"nested":{"k":1}}""", result.Stdout);
+
+        // Fields = default(JsonElement) has ValueKind == Undefined; GetRawText() throws there, so the
+        // emit must guard and write null rather than crash.
+        Assert.Contains("\"recordId\": \"rec003\"", result.Stdout);
+        Assert.Contains("\"fields\": null", result.Stdout);
+    }
+
+    [Fact]
+    public async Task Record_List_Markdown_RawJsonAndUndefinedFallback()
+    {
+        var result = await CliRunner.RunAsync("record", "list", "--output", "markdown");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("## RecordInfo", result.Stdout);
+        // Raw JSON rendered inline, compact and verbatim.
+        Assert.Contains("""- **Fields**: {"score":98.5,"tags":["a","b"],"nested":{"k":1}}""", result.Stdout);
+        // Undefined JsonElement falls back to (none) instead of throwing on GetRawText().
+        Assert.Contains("- **Fields**: (none)", result.Stdout);
+    }
+
+    [Fact]
+    public async Task Record_Page_Json_NestedRawJsonReachesNewEmitBranch()
+    {
+        // RecordPage.Records is a collection of [Output] RecordInfo, each carrying a JsonElement —
+        // confirms the nested-output path (WriteRecordPage -> WriteRecordInfo) reaches the raw-json emit.
+        var result = await CliRunner.RunAsync("record", "page", "--output", "json");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("\"hasMore\": true", result.Stdout);
+        Assert.Contains("\"pageToken\": \"next-token\"", result.Stdout);
+        Assert.Contains("""{"k":"v","n":42}""", result.Stdout);
+    }
 }

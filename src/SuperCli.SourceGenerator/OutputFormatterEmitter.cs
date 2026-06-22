@@ -317,7 +317,23 @@ public static class OutputFormatterEmitter
 
             foreach (var prop in entry.Properties)
             {
-                if (prop.IsScalar)
+                if (prop.IsRawJson)
+                {
+                    // Raw JSON passthrough (JsonElement): WriteRawValue(GetRawText()) preserves the
+                    // native JSON type (object/array/number/bool/string/null) verbatim — no re-escaping.
+                    // Guard JsonValueKind.Undefined (an uninitialized default JsonElement) since GetRawText()
+                    // throws there; ValueKind == Null returns "null" which is valid raw JSON.
+                    m.AppendLine($"w.WritePropertyName(\"{CamelCase(prop.Name)}\");");
+                    m.If(isUndef =>
+                    {
+                        isUndef.Condition = $"v.{prop.Name}.ValueKind == JsonValueKind.Undefined";
+                        isUndef.AppendLine("w.WriteNullValue();");
+                    }).Else(e =>
+                    {
+                        e.AppendLine($"w.WriteRawValue(v.{prop.Name}.GetRawText(), skipInputValidation: true);");
+                    });
+                }
+                else if (prop.IsScalar)
                 {
                     m.AppendLine(ScalarJsonPairStatement(prop));
                 }
@@ -482,7 +498,13 @@ public static class OutputFormatterEmitter
 
             foreach (var prop in entry.Properties)
             {
-                if (prop.IsScalar)
+                if (prop.IsRawJson)
+                {
+                    // Raw JSON fallback: render GetRawText() (compact JSON string). Guard Undefined so a
+                    // default JsonElement does not throw.
+                    m.AppendLine($"sb.AppendLine($\"- **{prop.Name}**: {{(v.{prop.Name}.ValueKind == JsonValueKind.Undefined ? \"(none)\" : v.{prop.Name}.GetRawText())}}\");");
+                }
+                else if (prop.IsScalar)
                 {
                     // Null-check reference (string) and Nullable<T> value scalars; value types render directly.
                     if (prop.SpecialType == SpecialType.System_String || prop.IsNullableValue)

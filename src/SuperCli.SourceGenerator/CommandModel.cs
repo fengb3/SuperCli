@@ -442,6 +442,12 @@ public sealed class OutputPropertyModel
     /// <summary>集合元素是否为枚举。仅标量元素集合有效。</summary>
     public bool ElementIsEnum { get; set; }
 
+    /// <summary>
+    /// 是否为原始 JSON 透传类型（<c>System.Text.Json.JsonElement</c>）。与 <see cref="IsScalar"/>/IsCollection
+    /// 平行的一类：emit 时原样写入 <c>GetRawText()</c>，保持原生 JSON 类型，零反射、AOT 安全。
+    /// </summary>
+    public bool IsRawJson { get; set; }
+
     public string Description { get; set; } = "";
 }
 
@@ -523,4 +529,10 @@ public sealed class OutputClosureProperty
 
     /// <summary>嵌套 <c>[Output]</c> 标量属性的 Markdown 方法名（既非标量也非集合时有效）。</summary>
     public string? NestedMarkdownMethodName { get; set; }
+
+    /// <summary>
+    /// 原始 JSON 透传属性（<c>System.Text.Json.JsonElement</c>）。JSON 直接 <c>WriteRawValue(GetRawText())</c>，
+    /// Markdown 兜底渲染 <c>GetRawText()</c>。与 <see cref="IsScalar"/>/IsCollection 平行的一类，不可塞进 IsScalar。
+    /// </summary>
+    public bool IsRawJson { get; set; }
 }
