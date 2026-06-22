@@ -7,9 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 dotnet build SuperCli.slnx
 dotnet run --project src/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
+dotnet test SuperCli.slnx
 ```
 
-No test projects exist yet. The Demo project serves as manual verification.
+Integration tests live in `tests/SuperCli.IntegrationTests/` (xUnit). They shell out to the built Demo exe via `CliRunner`, so build the solution first — test runs throw `FileNotFoundException` if the Demo output is missing. The Demo project additionally serves as manual verification.
 
 The source generator project (`SuperCli.SourceGenerator`) targets netstandard2.0 for Roslyn compatibility. If the DLL gets locked by CSharpLanguageServer during build, kill the process and retry.
 
