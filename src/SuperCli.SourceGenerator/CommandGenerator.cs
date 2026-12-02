@@ -442,7 +442,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             foreach (var param in method.Parameters)
             {
                 var paramType = param.Type;
-                var specialType = paramType.SpecialType;
+                var specialType = UnwrapNullable(paramType).effective.SpecialType;
 
                 // Check if excluded type
                 var isExcluded = IsExcludedType(paramType, FullyQualifiedFormat);
@@ -835,13 +835,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             var propType = property.Type;
             var propFullyQualified = propType.ToDisplayString(FullyQualifiedFormat);
-            var specialType = propType.SpecialType;
+            var (valueType, isNullableValue) = UnwrapNullable(propType);
+            var specialType = valueType.SpecialType;
             var isFlag = specialType == SpecialType.System_Boolean;
 
             // Detect default value from property initializer (e.g. public bool Verbose { get; set; } = false;)
             var propDecl = property.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as PropertyDeclarationSyntax;
-            string? defaultValueExpr = null;
-            bool isRequired = true;
+            string? defaultValueExpr = isNullableValue ? "null" : null;
+            bool isRequired = !isNullableValue;
             if (propDecl?.Initializer?.Value is { } initializerExpr)
             {
                 isRequired = false;
@@ -1195,7 +1196,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
     /// <summary>
     /// Unwraps <c>Nullable&lt;T&gt;</c> to its underlying type, returning the effective type and whether
-    /// it was nullable. Used so scalar JSON writers dispatch on the underlying SpecialType.
+    /// it was nullable. Parsers and scalar JSON writers dispatch on the underlying SpecialType.
     /// </summary>
     private static (ITypeSymbol effective, bool isNullable) UnwrapNullable(ITypeSymbol type)
     {

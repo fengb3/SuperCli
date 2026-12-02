@@ -38,19 +38,22 @@ public class RecordPage
 internal partial class RecordCommand
 {
     private readonly IOutputFormatter _formatter;
+    private readonly MyGlobalOptions _options;
 
-    public RecordCommand(IOutputFormatter formatter)
+    public RecordCommand(IOutputFormatter formatter, MyGlobalOptions options)
     {
         _formatter = formatter;
+        _options = options;
     }
 
     /// <summary>
     /// Lists sample records whose <c>Fields</c> property carries arbitrary JSON
     /// (objects, arrays, numbers, bools) plus one record with an uninitialized (Undefined) field.
     /// </summary>
+    /// <param name="pageSize">Maximum records to return. Overrides the global default page size.</param>
     /// <example>record list --output json</example>
     [Command("list")]
-    public void List()
+    public void List(int? pageSize = null)
     {
         var records = new List<RecordInfo>
         {
@@ -71,7 +74,8 @@ internal partial class RecordCommand
             },
         };
 
-        Console.WriteLine(_formatter.Serialize(records));
+        var limit = pageSize ?? _options.DefaultPageSize ?? records.Count;
+        Console.WriteLine(_formatter.Serialize(records.Take(limit).ToList()));
     }
 
     /// <summary>
