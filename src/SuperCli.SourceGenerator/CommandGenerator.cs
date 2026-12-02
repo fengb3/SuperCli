@@ -29,6 +29,9 @@ public sealed class CommandGenerator : IIncrementalGenerator
     private static readonly SymbolDisplayFormat NamespaceFormat = new(
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
 
+    private static readonly SymbolDisplayFormat ArgumentTypeFormat =
+        FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var commandClasses = context.SyntaxProvider
@@ -439,7 +442,6 @@ public sealed class CommandGenerator : IIncrementalGenerator
             foreach (var param in method.Parameters)
             {
                 var paramType = param.Type;
-                var paramFullyQualified = paramType!.ToDisplayString(FullyQualifiedFormat);
                 var specialType = paramType.SpecialType;
 
                 // Check if excluded type
@@ -469,7 +471,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 {
                     Name = param.Name,
                     KebabName = kebabName,
-                    FullyQualifiedType = paramFullyQualified,
+                    FullyQualifiedType = paramType.ToDisplayString(isExcluded ? FullyQualifiedFormat : ArgumentTypeFormat),
                     SpecialType = specialType,
                     IsRequired = isRequired,
                     DefaultValueExpr = defaultValueExpr,
