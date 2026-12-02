@@ -44,4 +44,14 @@ public class ErrorHandlingTests
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("Unknown argument", result.Stderr);
     }
+
+    [Theory]
+    [InlineData("--page-size")]
+    [InlineData("--default-page-size")]
+    public async Task Record_List_RejectsInvalidPageSize(string option)
+    {
+        var result = await CliRunner.RunAsync("record", "list", option, "invalid-size");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("invalid-size", result.Stderr);
+    }
 }

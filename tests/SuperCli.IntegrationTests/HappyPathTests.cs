@@ -77,6 +77,20 @@ public class HappyPathTests
         Assert.Contains("Hi, Alice!", result.Stdout);
     }
 
+    [Theory]
+    [InlineData(3)]
+    [InlineData(0, "--page-size", "0")]
+    [InlineData(0, "--default-page-size", "0")]
+    [InlineData(2, "--default-page-size", "2")]
+    [InlineData(1, "--default-page-size", "2", "--page-size", "1")]
+    public async Task Record_List_NullablePageSize(int expectedCount, params string[] options)
+    {
+        var result = await CliRunner.RunAsync(["record", "list", .. options]);
+        Assert.Equal(0, result.ExitCode);
+        using var records = System.Text.Json.JsonDocument.Parse(result.Stdout);
+        Assert.Equal(expectedCount, records.RootElement.GetArrayLength());
+    }
+
     [Fact]
     public async Task Tool_Equal_Equal()
     {

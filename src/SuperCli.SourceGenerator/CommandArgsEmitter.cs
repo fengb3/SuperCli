@@ -353,6 +353,7 @@ public static class CommandArgsEmitter
         return specialType switch
         {
             SpecialType.System_String => spanAccess,
+            SpecialType.System_Boolean => $"bool.Parse({spanAccess})",
             SpecialType.System_Int32 => $"int.Parse({spanAccess})",
             SpecialType.System_Int64 => $"long.Parse({spanAccess})",
             SpecialType.System_Single => $"float.Parse({spanAccess})",
