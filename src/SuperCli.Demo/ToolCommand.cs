@@ -13,13 +13,14 @@ internal partial class ToolCommand
     /// </summary>
     /// <param name="name">The name to greet.</param>
     /// <param name="delay">Delay in milliseconds before greeting.</param>
+    /// <param name="greeting">Optional greeting to use in place of "Hello".</param>
     /// <example>tool greet Alice --delay 500</example>
     [Command("greet")]
-    public async Task Greet([Argument] string name, int delay = 200)
+    public async Task Greet([Argument] string name, int delay = 200, string? greeting = null)
     {
         Console.WriteLine($"Waiting {delay}ms...");
         await Task.Delay(delay);
-        Console.WriteLine($"Hello, {name}!");
+        Console.WriteLine($"{greeting ?? "Hello"}, {name}!");
     }
 
     /// <summary>

@@ -70,6 +70,14 @@ public class HappyPathTests
     }
 
     [Fact]
+    public async Task Tool_Greet_OverridesNullDefault()
+    {
+        var result = await CliRunner.RunAsync("tool", "greet", "Alice", "--delay", "0", "--greeting", "Hi");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Hi, Alice!", result.Stdout);
+    }
+
+    [Fact]
     public async Task Tool_Equal_Equal()
     {
         var result = await CliRunner.RunAsync("tool", "equal", "--x", "5", "--y", "5");
