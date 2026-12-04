@@ -152,10 +152,3 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
             new($"Invalid plugin manifest '{source}'. {reason}");
     }
 }
-
-internal sealed record PluginGroup(string[] Path, string Summary);
-
-internal sealed record PluginCommand(string[] Path, string Summary, string Example, PluginParameter[] Parameters);
-
-internal sealed record PluginParameter(string Name, string Kind, string Type, bool Required, bool IsFlag,
-    string? ShortName, string? Default, string Description);
