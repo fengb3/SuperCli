@@ -58,6 +58,26 @@ $ mycli calc average --x 2 --y 4
 - 根 `--help` 和无参数调用列出全部可执行命令的完整路径。组帮助列出其直属子项，叶子帮助列出用法、位置参数、选项、默认值和示例。沿用 `-h`、`-?`、`--help` 与宿主 `--version`。未知路径向 stderr 输出错误，向 stdout 输出最近命令组的合并帮助，退出码为 `1`。上述操作只读取元数据。
 - 启用插件时，先识别并剥离实际传入的框架和全局选项，随后匹配帮助、版本或执行目标。进入命令执行前才校验必填全局项。即使宿主声明必填 `--profile`，裸调用、组名、各层显式帮助和根 `--version` 仍返回 `0`。用户显式传入格式错误的全局选项（例如 `--output bogus`）仍是解析错误。未启用插件的既有宿主沿用现有顺序。
 
+### 诊断语言
+
+SuperCli 宿主、源生成器和插件 SDK 生成的错误与警告统一使用英文，包括异常消息、编译与发布诊断，以及运行时写入 stderr 的诊断。即使系统或 CLI 使用中文环境，诊断正文和来源标签也使用英文。命令路径、插件 ID、文件路径和用户输入按原值显示。帮助中的命令说明使用作者提供的文本。
+
+宿主与插件注册了相同的命令时，诊断给出完整命令路径、宿主方法和插件清单位置。
+
+```text
+Command path conflict: 'calc add' is registered more than once.
+  Host: MyCli.CalcCommand.Add
+  Plugin: MathExtras (plugins/MathExtras/MathExtras.supercli.json)
+```
+
+两个插件注册了相同的命令时，分别列出它们的 ID 和清单位置。
+
+```text
+Command path conflict: 'db backup' is registered more than once.
+  Plugin: DbAdmin (plugins/DbAdmin/DbAdmin.supercli.json)
+  Plugin: DbTools (plugins/DbTools/DbTools.supercli.json)
+```
+
 ## 插件 SDK 和发布物
 
 宿主项目继续引用 `SuperCli`。插件项目引用一个面向作者的 `SuperCli.PluginSdk` NuGet 包，使用与宿主相同的 `[Command]`、`[Argument]`、`[CommandFilter]` 和 `[Output]`。该包带入运行时依赖、现有生成器的插件模式和发布目标。构建属性显式选择插件模式，同一项目只运行一份生成器。插件作者用方法和 XML 注释一起声明命令及其帮助。
@@ -132,6 +152,7 @@ int32_t supercli_execute_v1(
 | 清单正确、入口文件存在，但原生文件故意损坏 | 根、组、叶子帮助均成功，内置命令可用。执行所属插件命令时才报告加载错误。 |
 | 纯插件宿主、空目录、同一插件经目录和单文件重复加载三种场景 | 三种情况均可构建。有插件时可以执行，空目录得到空命令列表，同一命令只出现一次。 |
 | 冲突、无效清单和版本不兼容 | 精确指出路径和来源。一批含坏清单的 `LoadPlugin` 失败后，builder 可继续使用此前成功登记的插件。 |
+| 在 `zh-CN` 环境分别触发宿主与插件、插件与插件的命令路径冲突 | 两类诊断均包含英文 `Command path conflict`、完整命令路径和双方来源。中文安装路径按原值显示。 |
 | 插件命令接收位置参数、含空格或空字符串的值、异步调用和定制退出码 | 参数边界与本地调用一致，退出码透传。参数错误返回 `1` 并将诊断写入 stderr。 |
 | 插件过滤器、自己的 DTO 与 `--output markdown`，另有可取消的长命令 | 执行插件的过滤器和格式化器。Ctrl+C 触发插件 token，按协议完成协作取消。后续调用使用新上下文。 |
 | 既有宿主从未调用 `LoadPlugin` | 当前帮助、分发、全局选项、格式化和错误处理的集成测试继续通过。 |
