@@ -264,13 +264,21 @@ public sealed class CommandGenerator : IIncrementalGenerator
         });
 
         // 为所有命令生成 CliApplication 和 DI 注册
+        var hasVisibleApplication = context.CompilationProvider.Select(static (compilation, _) =>
+            compilation.GlobalNamespace.GetMembers("SuperCli").OfType<INamespaceSymbol>()
+                .SelectMany(ns => ns.GetTypeMembers("CliApplication", 0))
+                .Any(type => compilation.IsSymbolAccessibleWithin(type, compilation.Assembly)));
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(pluginSettings),
-            (spc, input) =>
+            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(pluginSettings).Combine(hasVisibleApplication),
+            (spc, combined) =>
         {
+            var (input, hasApplication) = combined;
             var pair = input.Left;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
+
+            // An empty startup can already use a command library's public CliApplication.
+            if (!input.Right.Enabled && models.IsDefaultOrEmpty && hasApplication) return;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models

@@ -130,6 +130,35 @@ public sealed class PluginHostTests : IDisposable
     }
 
     [Fact]
+    public void EmptyStartupUsesPublicCliApplicationReturnedByReferencedCommandLibrary()
+    {
+        var library = new GeneratorFixture([Local, """
+            using SuperCli;
+            public static class LibraryApp
+            {
+                public static CliApplication Create() => CliApplication.CreateBuilder().Build();
+            }
+            """], assemblyName: "CommandLibrary");
+        var auxiliary = new GeneratorFixture(["public class Auxiliary;"], assemblyName: "Auxiliary");
+        var startup = new GeneratorFixture(["""
+            using System.Threading.Tasks;
+            using SuperCli;
+            public static class Startup
+            {
+                public static Task<int> Run(string[] args)
+                {
+                    CliApplication app = LibraryApp.Create();
+                    return app.RunAsync(args);
+                }
+            }
+            """], dependencies: [library.Compilation.ToMetadataReference(), auxiliary.Compilation.ToMetadataReference()]);
+        using var stream = new MemoryStream();
+        var emit = startup.Compilation.Emit(stream);
+        Assert.Empty(emit.Diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error || d.Id == "CS0436"));
+        Assert.True(emit.Success);
+    }
+
+    [Fact]
     public async Task HostWithoutGlobalsCombinesRegisteredCommands()
     {
         WritePlugin("calc", "extra");
@@ -204,6 +233,19 @@ public sealed class PluginHostTests : IDisposable
         Assert.Equal(1, result.Code);
         Assert.Empty(result.Output);
         Assert.Contains(expected, result.Error);
+    }
+
+    [Fact]
+    public async Task RepeatedOutputOptionsValidateEachPluginValueAndUseLastValidFormat()
+    {
+        string[] overwritten = ["--output", "bogus", "--output", "json", "--help"];
+        Assert.Equal(0, (await Run(Plain.Value(null), overwritten)).Code);
+        var app = Required.Value(directory.FullName);
+        Assert.Equal((1, "", "Unknown output format 'bogus'. Known formats: json, markdown."), await Run(app, overwritten));
+        var valid = await Run(app, "--output", "json", "-p", "dev", "scope", "show", "", "--output", "markdown");
+        Assert.Equal(0, valid.Code);
+        Assert.Empty(valid.Error);
+        Assert.Contains("/markdown/", valid.Output);
     }
 
     [Theory]

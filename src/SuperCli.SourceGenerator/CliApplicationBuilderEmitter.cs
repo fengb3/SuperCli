@@ -109,7 +109,7 @@ public static class CliApplicationBuilderEmitter
                             await using var invocation = _serviceProvider.CreateAsyncScope();
                             var services = invocation.ServiceProvider;
                             var context = services.GetRequiredService<CommandExecuteContext>();
-                            var remaining = OutputOptionsParser.ParseAndStrip(args, context);
+                            var remaining = OutputOptionsParser.ParseAndStrip(args, context, validateEach: true);
                             {{mergedParse}}
                             return await _plugins.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
                         }
