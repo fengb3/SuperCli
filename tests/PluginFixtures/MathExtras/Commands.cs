@@ -17,10 +17,17 @@ internal partial class MathCommands
         Console.WriteLine(((x + y) / 2).ToString(CultureInfo.InvariantCulture));
 
     [Command("wait")]
-    public async Task Wait(CancellationToken token)
+    public async Task Wait(CancellationToken token, string? signal = null)
     {
         Console.WriteLine("ready");
-        await Task.Delay(Timeout.Infinite, token);
+        if (signal == null)
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return;
+        }
+        File.WriteAllText(signal + ".ready", "");
+        while (!File.Exists(signal + ".done"))
+            await Task.Delay(10, token);
     }
 
     [Command("exit")]

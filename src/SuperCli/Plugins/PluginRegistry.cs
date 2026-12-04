@@ -7,7 +7,7 @@ internal sealed record PluginRegistration(string ManifestPath, string LibraryPat
 internal sealed class PluginRegistry
 {
     private const string ManifestSuffix = ".supercli.json";
-    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+    internal static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
 

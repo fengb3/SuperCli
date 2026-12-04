@@ -147,4 +147,11 @@ public sealed class PluginCommandTree
     private static bool IsHelp(string token) => token is "--help" or "-h" or "-?";
 
     public string RenderHelp(CommandRoute route) => PluginHelp.Render(route.Node, globals);
+
+    public int ExecutePlugin(CommandRoute route, string[] args, string outputFormat, CancellationToken token)
+    {
+        if (route.Kind != CommandRouteKind.Plugin || route.Plugin is not { } plugin)
+            throw new ArgumentException("Execution requires a plugin command route.", nameof(route));
+        return NativePluginExecutor.Execute(plugin, route.Node.Path, args, outputFormat, token);
+    }
 }
