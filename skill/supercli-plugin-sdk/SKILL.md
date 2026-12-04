@@ -11,6 +11,22 @@ description: Use when developing or publishing a SuperCli runtime command plugin
 
 创建 `net10.0` 类库 `MathExtras`，直接引用可还原版本的 `SuperCli.PluginSdk`。SDK 带入 SuperCli、生成器及发布目标。插件类库由宿主调用，作者只需声明命令和帮助。
 
+在项目文件中显式声明 `PublishAot`，让 NuGet 在首次还原时选择原生编译器。将下例的 `SDK_VERSION` 替换为所用源中的实际版本。
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SuperCli.PluginSdk" Version="SDK_VERSION" />
+  </ItemGroup>
+</Project>
+```
+
 ```csharp
 using System;
 using SuperCli.Attributes;

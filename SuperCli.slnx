@@ -5,6 +5,7 @@
   </Folder>
   <Project Path="src/SuperCli.Demo/SuperCli.Demo.csproj" />
   <Project Path="src/SuperCli/SuperCli.csproj" />
+  <Project Path="src/SuperCli.PluginSdk/SuperCli.PluginSdk.csproj" />
   <Project Path="src/EasyDependencyInjection/EasyDependencyInjection.csproj" />
   <Folder Name="/tests/">
     <Project Path="tests/SuperCli.IntegrationTests/SuperCli.IntegrationTests.csproj" />

@@ -1,0 +1,51 @@
+<Project>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="SuperCliPluginMode" />
+    <CompilerVisibleProperty Include="SuperCliPluginId" />
+  </ItemGroup>
+
+  <UsingTask TaskName="SuperCli.PluginSdk.WritePluginManifest"
+             AssemblyFile="$(MSBuildThisFileDirectory)../tasks/net10.0/SuperCli.PluginSdk.dll" />
+
+  <Target Name="SuperCliValidatePluginPublish" BeforeTargets="PrepareForPublish">
+    <Error Condition="'$(PublishAot)' != 'true' Or '$(ILCompilerTargetsPath)' == ''"
+           Text="Set PublishAot to true in the plugin project and restore it for the target RID before publishing." />
+    <Error Condition="'$(NativeLib)' != 'Shared' Or '$(OutputType)' != 'Library'"
+           Text="SuperCli plugins require OutputType=Library and NativeLib=Shared." />
+  </Target>
+
+  <!-- Native AOT replaces IntermediateAssembly with the linked native output. -->
+  <Target Name="SuperCliCaptureManagedPlugin" BeforeTargets="ComputeLinkedFilesToPublish">
+    <PropertyGroup>
+      <_SuperCliManagedPlugin>@(IntermediateAssembly->'%(FullPath)')</_SuperCliManagedPlugin>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="SuperCliWritePluginManifest" AfterTargets="CopyNativeBinary">
+    <WritePluginManifest ManagedAssembly="$(_SuperCliManagedPlugin)" RuntimeIdentifier="$(RuntimeIdentifier)"
+                         NativeBinary="$(NativeBinary)" PublishDirectory="$(PublishDir)" />
+  </Target>
+
+  <PropertyGroup>
+    <_SuperCliPluginSkillSource>$(MSBuildThisFileDirectory)skill/supercli-plugin-sdk</_SuperCliPluginSkillSource>
+  </PropertyGroup>
+  <Target Name="SuperCliInstallPluginAuthorSkill" BeforeTargets="PrepareForBuild"
+          Condition="'$(SuperCliInstallSkill)' != 'false' And '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_PluginSkillRoot>$(SuperCliSkillRoot)</_PluginSkillRoot>
+      <_PluginSkillRoot Condition="'$(_PluginSkillRoot)' == '' And '$(SolutionDir)' != '*Undefined*'">$(SolutionDir)</_PluginSkillRoot>
+      <_PluginSkillRoot Condition="'$(_PluginSkillRoot)' == ''">$(MSBuildProjectDirectory)</_PluginSkillRoot>
+      <_PluginSkillHome>$(_PluginSkillRoot)/.agents/skills/supercli-plugin-sdk</_PluginSkillHome>
+      <_PluginSkillLink>$(_PluginSkillRoot)/.claude/skills/supercli-plugin-sdk</_PluginSkillLink>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PluginSkillFiles Include="$(_SuperCliPluginSkillSource)/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PluginSkillFiles)" DestinationFolder="$(_PluginSkillHome)/%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <MakeDir Directories="$(_PluginSkillRoot)/.claude/skills" />
+    <Exec Condition="!Exists('$(_PluginSkillLink)') And $([MSBuild]::IsOSPlatform('Windows'))"
+          Command="cmd /c mklink /J &quot;$([MSBuild]::NormalizePath('$(_PluginSkillLink)'))&quot; &quot;$([MSBuild]::NormalizePath('$(_PluginSkillHome)'))&quot;" IgnoreExitCode="true" />
+    <Exec Condition="!Exists('$(_PluginSkillLink)') And !$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="ln -s &quot;$(_PluginSkillHome)&quot; &quot;$(_PluginSkillLink)&quot;" IgnoreExitCode="true" />
+  </Target>
+</Project>
