@@ -110,6 +110,40 @@ public sealed class PluginCommandTreeTests : IDisposable
         AssertConflict(() => Build(path), conflict, "Host:", $"Plugin: Extra ({path})");
     }
 
+    [Theory]
+    [InlineData("--version", true)]
+    [InlineData("--version extra", false)]
+    [InlineData("calc --help", false)]
+    [InlineData("--help calc", true)]
+    [InlineData("calc -h extra", true)]
+    [InlineData("-h", false)]
+    [InlineData("-? calc", false)]
+    [InlineData("calc -?", true)]
+    public void ReservedPathSegmentsReportDeclaringSource(string path, bool isHost)
+    {
+        var command = Add with { Path = path.Split(' ') };
+        if (isHost)
+        {
+            var catalog = Host with { Commands = [Host.Commands[0] with { Command = command }] };
+            var builder = new CliApplicationBuilder().LoadPlugin(root.FullName);
+            AssertConflict(() => builder.CreatePluginTree(() => catalog), $"'{path}'", "reserved", "Host: MyCli.CalcCommand.Add");
+        }
+        else
+        {
+            var manifest = Write("Extra", [command]);
+            AssertConflict(() => Build(manifest), $"'{path}'", "reserved", $"Plugin: Extra ({manifest})");
+        }
+    }
+
+    [Fact]
+    public void VersionIsOnlyReservedAtRoot()
+    {
+        var manifest = Write("Extra", [Add with { Path = ["calc", "--version"] }]);
+        var tree = Build(manifest);
+        Assert.Equal(CommandRouteKind.Plugin, tree.Route(["calc", "--version"]).Kind);
+        Assert.Equal(CommandRouteKind.Version, tree.Route(["--version"]).Kind);
+    }
+
     private static string[] CommandLabels(string help) => help.Split("Commands:")[1].TrimStart('\r','\n')
         .Split(Environment.NewLine + Environment.NewLine)[0].Split(Environment.NewLine)
         .Select(line => line.Trim().Split("  ")[0]).ToArray();

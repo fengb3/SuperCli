@@ -101,6 +101,11 @@ public sealed class PluginCommandTree
         for (var i = 0; i < path.Length; i++)
         {
             var segment = path[i];
+            if (IsHelp(segment) || (i == 0 && segment == "--version"))
+            {
+                throw new PluginConfigurationException(
+                    $"Command path conflict: '{string.Join(' ', path)}' contains reserved segment '{segment}'.{Environment.NewLine}  {source}");
+            }
             var leafHere = isLeaf && i == path.Length - 1;
             if (!node.Children.TryGetValue(segment, out var child))
             {
