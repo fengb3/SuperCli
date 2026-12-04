@@ -3,13 +3,14 @@ using System.Linq;
 using System.Text;
 using Fengb3.EasyCodeBuilder.Csharp;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace SuperCli.SourceGenerator;
 
 /// <summary>
 /// 为全局选项类生成解析器。
 /// <para>
-/// 生成 <c>GlobalOptionsParser</c> 静态类，包含：
+/// 生成按调用解析全局选项的 <c>GlobalOptionsParser</c>，包含：
 /// <list type="number">
 ///   <item><c>ParseAndStrip</c> — 从 args 中提取全局选项值并返回剩余参数</item>
 ///   <item><c>GlobalOptionsHelpText</c> — 帮助文本常量</item>
@@ -34,8 +35,7 @@ public static class GlobalOptionsEmitter
             {
                 cls.WithName("GlobalOptionsParser")
                    .WithKeyword("internal")
-                   .WithKeyword("static")
-                   .WithKeyword("partial");
+                   .WithKeyword("sealed");
 
                 // ParseAndStrip method
                 EmitParseAndStripMethod(cls, model);
@@ -52,13 +52,34 @@ public static class GlobalOptionsEmitter
     {
         var optsType = $"global::{model.ContainingType}";
 
+        // Value types have no null sentinel. Track their presence on this invocation's parser.
+        var valueOptions = model.Options.Where(NeedsPresenceFlag).ToArray();
+        foreach (var opt in valueOptions)
+            cls.Field(f => f.WithName($"_provided{opt.PropertyName}").WithType("bool").WithKeyword("private"));
+
         cls.Method(m =>
         {
             m.WithName("ParseAndStrip")
              .WithReturnType("string[]")
-             .WithParameters($"string[] args", $"{optsType} opts")
+             .WithParameters("string[] args", $"{optsType} opts")
              .WithKeyword("public")
              .WithKeyword("static");
+            // The original static dispatcher accepted the current value of a non-nullable
+            // global (including zero). Plugin-enabled runs require an explicit spelling.
+            var legacyDefaults = string.Join(", ", valueOptions.Select(o => $"_provided{o.PropertyName} = true"));
+            var initializer = valueOptions.Length == 0 ? "()" : $" {{ {legacyDefaults} }}";
+            m.AppendLine($"var parser = new GlobalOptionsParser{initializer};");
+            m.AppendLine("var remaining = parser.ParseProvided(args, opts);");
+            m.AppendLine("parser.ValidateRequired(opts);");
+            m.AppendLine("return remaining;");
+        });
+
+        cls.Method(m =>
+        {
+            m.WithName("ParseProvided")
+             .WithReturnType("string[]")
+             .WithParameters("string[] args", $"{optsType} opts")
+             .WithKeyword("public");
 
             m.AppendLine("var remaining = new List<string>();");
 
@@ -70,7 +91,7 @@ public static class GlobalOptionsEmitter
                 else if (opt.IsFlag)
                     m.AppendLine($"opts.{opt.PropertyName} = false;");
                 else if (opt.SpecialType == SpecialType.System_String)
-                    m.AppendLine($"opts.{opt.PropertyName} = null;");
+                    m.AppendLine($"opts.{opt.PropertyName} = null!;");
             }
 
             // for loop + switch to parse options
@@ -92,36 +113,33 @@ public static class GlobalOptionsEmitter
             m.AppendLine("    }");
             m.AppendLine("}");
 
-            // Validate required options (skip flags — they default to false)
-            if (model.Options.Any(o => o.IsRequired && !o.IsFlag))
-            {
-                m.AppendLine();
-                foreach (var opt in model.Options)
-                {
-                    if (opt.IsRequired && !opt.IsFlag)
-                    {
-                        var check = opt.SpecialType == SpecialType.System_String
-                            ? $"string.IsNullOrEmpty(opts.{opt.PropertyName})"
-                            : $"opts.{opt.PropertyName} == null";
-                        m.AppendLine($"if ({check})");
-                        m.AppendLine($"    throw new global::SuperCli.Exceptions.ArgumentParseException(\"Required global option '{opt.CliName}' was not provided.\");");
-                    }
-                }
-            }
-
             m.AppendLine();
             m.AppendLine("return remaining.ToArray();");
         });
+        cls.Method(m =>
+        {
+            m.WithName("ValidateRequired").WithReturnType("void").WithParameters($"{optsType} opts").WithKeyword("public");
+            foreach (var opt in model.Options.Where(o => o.IsRequired && !o.IsFlag))
+            {
+                var check = NeedsPresenceFlag(opt) ? $"!_provided{opt.PropertyName}" : $"string.IsNullOrEmpty(opts.{opt.PropertyName})";
+                var message = SymbolDisplay.FormatLiteral($"Required global option '{opt.CliName}' was not provided.", true);
+                m.AppendLine($"if ({check})");
+                m.AppendLine($"    throw new global::SuperCli.Exceptions.ArgumentParseException({message});");
+            }
+        });
     }
+
+    private static bool NeedsPresenceFlag(GlobalOptionModel opt) =>
+        opt.IsRequired && !opt.IsFlag && opt.SpecialType != SpecialType.System_String;
 
     private static void EmitOptionCase(MethodOption m, GlobalOptionModel opt)
     {
         // Primary case: the CliName (e.g. "--verbose")
-        m.AppendLine($"        case \"{opt.CliName}\":");
+        m.AppendLine($"        case {SymbolDisplay.FormatLiteral(opt.CliName, true)}:");
 
         // Short name case (e.g. "-v")
         if (opt.ShortName != null)
-            m.AppendLine($"        case \"{opt.ShortName}\":");
+            m.AppendLine($"        case {SymbolDisplay.FormatLiteral(opt.ShortName, true)}:");
 
         if (opt.IsFlag)
         {
@@ -131,9 +149,10 @@ public static class GlobalOptionsEmitter
         else
         {
             m.AppendLine("            if (i + 1 >= args.Length)");
-            m.AppendLine($"                throw new global::SuperCli.Exceptions.ArgumentParseException(\"Option '{opt.CliName}' requires a value.\");");
-            var parseExpr = GetParseExpression(opt.SpecialType, "args[i + 1]");
+            m.AppendLine("                throw new global::SuperCli.Exceptions.ArgumentParseException($\"Option '{args[i]}' requires a value.\");");
+            var parseExpr = CommandArgsEmitter.GetParseExpression(opt.SpecialType, "args[i]", "args[i + 1]");
             m.AppendLine($"            opts.{opt.PropertyName} = {parseExpr};");
+            if (NeedsPresenceFlag(opt)) m.AppendLine($"            _provided{opt.PropertyName} = true;");
             m.AppendLine("            i++;");
             m.AppendLine("            break;");
         }
@@ -190,24 +209,4 @@ public static class GlobalOptionsEmitter
         });
     }
 
-    private static string GetParseExpression(SpecialType specialType, string access)
-    {
-        return specialType switch
-        {
-            SpecialType.System_String => access,
-            SpecialType.System_Int32 => $"int.Parse({access})",
-            SpecialType.System_Int64 => $"long.Parse({access})",
-            SpecialType.System_Single => $"float.Parse({access})",
-            SpecialType.System_Double => $"double.Parse({access})",
-            SpecialType.System_Decimal => $"decimal.Parse({access})",
-            SpecialType.System_Byte => $"byte.Parse({access})",
-            SpecialType.System_SByte => $"sbyte.Parse({access})",
-            SpecialType.System_Int16 => $"short.Parse({access})",
-            SpecialType.System_UInt16 => $"ushort.Parse({access})",
-            SpecialType.System_UInt32 => $"uint.Parse({access})",
-            SpecialType.System_UInt64 => $"ulong.Parse({access})",
-            SpecialType.System_Char => $"char.Parse({access})",
-            _ => access
-        };
-    }
 }

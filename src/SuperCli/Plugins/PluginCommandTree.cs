@@ -32,6 +32,7 @@ public sealed class PluginCommandTree
 {
     private readonly CommandNode root = new([]);
     private readonly HostGlobalOption[] globals;
+    private readonly HashSet<string> strippedSegments = new(StringComparer.Ordinal) { "--output" };
     public string Version { get; }
 
     internal PluginCommandTree(HostCommandCatalog host, PluginRegistration[] registrations)
@@ -39,6 +40,11 @@ public sealed class PluginCommandTree
         root.Summary = host.Description;
         Version = host.Version;
         globals = (HostGlobalOption[])host.GlobalOptions.Clone();
+        foreach (var option in globals)
+        {
+            strippedSegments.Add(option.Name);
+            if (option.ShortName is { } alias) strippedSegments.Add(alias);
+        }
         foreach (var group in host.Groups)
             AddGroup(group, $"Host: {string.Join(' ', group.Path)}");
         foreach (var local in host.Commands)
@@ -101,7 +107,7 @@ public sealed class PluginCommandTree
         for (var i = 0; i < path.Length; i++)
         {
             var segment = path[i];
-            if (IsHelp(segment) || (i == 0 && segment == "--version"))
+            if (IsHelp(segment) || (i == 0 && segment == "--version") || strippedSegments.Contains(segment))
             {
                 throw new PluginConfigurationException(
                     $"Command path conflict: '{string.Join(' ', path)}' contains reserved segment '{segment}'.{Environment.NewLine}  {source}");
@@ -147,6 +153,33 @@ public sealed class PluginCommandTree
     private static bool IsHelp(string token) => token is "--help" or "-h" or "-?";
 
     public string RenderHelp(CommandRoute route) => PluginHelp.Render(route.Node, globals);
+
+    public async Task<int> DispatchAsync(IServiceProvider services, CommandExecuteContext context,
+        string[] args, CancellationToken token, Action? validateRequired)
+    {
+        var route = Route(args);
+        switch (route.Kind)
+        {
+            case CommandRouteKind.Help:
+                Console.WriteLine(RenderHelp(route));
+                return 0;
+            case CommandRouteKind.Version:
+                if (Version.Length > 0) Console.WriteLine(Version);
+                return 0;
+            case CommandRouteKind.Unknown:
+                throw new CommandNotFoundException(route.UnknownToken!, RenderHelp(route));
+        }
+
+        validateRequired?.Invoke();
+        if (route.Kind == CommandRouteKind.Plugin)
+            return ExecutePlugin(route, args, context.OutputFormat, token);
+
+        context.CommandName = string.Join(' ', route.Node.Path);
+        context.Arguments = args;
+        context.CommandDepth = route.Node.Path.Length;
+        context.CancellationToken = token;
+        return await route.LocalExecute!(services, context);
+    }
 
     public int ExecutePlugin(CommandRoute route, string[] args, string outputFormat, CancellationToken token)
     {

@@ -17,6 +17,10 @@
 -->
 <Project>
 
+  <ItemGroup>
+    <CompilerVisibleProperty Include="Version" />
+  </ItemGroup>
+
   <PropertyGroup>
     <SuperCliInstallSkill Condition="'$(SuperCliInstallSkill)' == ''">true</SuperCliInstallSkill>
     <_SuperCliSkillSrc Condition="'$(_SuperCliSkillSrc)' == ''">$(MSBuildThisFileDirectory)skill\supercli</_SuperCliSkillSrc>

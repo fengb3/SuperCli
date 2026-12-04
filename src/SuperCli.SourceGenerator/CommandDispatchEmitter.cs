@@ -132,8 +132,10 @@ public static class CommandDispatchEmitter
     /// </summary>
     private static void EmitDispatchEntryMethod(MethodOption m, DispatchNode root, string version)
     {
+        var hasCommands = root.Children.Count > 0;
+        var success = hasCommands ? "return 0;" : "return Task.FromResult(0);";
         m.WithName("Dispatch")
-         .WithReturnType("async Task<int>")
+         .WithReturnType(hasCommands ? "async Task<int>" : "Task<int>")
          .WithParameters(
              "IServiceProvider sp",
              "string[] args",
@@ -146,7 +148,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args.Length == 0";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-            i.AppendLine("return 0;");
+            i.AppendLine(success);
         });
         m.AppendLine();
 
@@ -155,7 +157,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args[0] == \"-h\" || args[0] == \"--help\" || args[0] == \"-?\"";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-            i.AppendLine("return 0;");
+            i.AppendLine(success);
         });
         m.AppendLine();
 
@@ -167,11 +169,11 @@ public static class CommandDispatchEmitter
             {
                 i.AppendLine($"Console.WriteLine({SymbolDisplay.FormatLiteral(version, true)});");
             }
-            i.AppendLine("return 0;");
+            i.AppendLine(success);
         });
         m.AppendLine();
 
-        m.Switch(s =>
+        if (hasCommands) m.Switch(s =>
         {
             s.WithExpression("args[0]");
 

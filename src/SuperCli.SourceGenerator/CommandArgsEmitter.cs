@@ -323,7 +323,7 @@ public static class CommandArgsEmitter
             m.AppendLine("try { return convert(value); }");
             m.AppendLine("catch (global::System.Exception ex) when (ex is global::System.FormatException or global::System.OverflowException)");
             m.AppendLine("{");
-            m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Failed to parse value '{value}' for argument '--{name}'.\");");
+            m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Failed to parse value '{value}' for argument '{name}'.\");");
             m.AppendLine("}");
         });
 
@@ -362,8 +362,11 @@ public static class CommandArgsEmitter
     }
 
     private static string GetParseExpression(ParameterModel param, string value)
+        => GetParseExpression(param.SpecialType, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral("--" + param.KebabName, true), value);
+
+    internal static string GetParseExpression(SpecialType specialType, string nameExpression, string value)
     {
-        var type = param.SpecialType switch
+        var type = specialType switch
         {
             SpecialType.System_Boolean => "bool",
             SpecialType.System_Int32 => "int",
@@ -380,6 +383,6 @@ public static class CommandArgsEmitter
             SpecialType.System_Char => "char",
             _ => null
         };
-        return type == null ? value : $"ParseArgsHelper.ParseValue<{type}>(\"{param.KebabName}\", {value}, {type}.Parse)";
+        return type == null ? value : $"ParseArgsHelper.ParseValue<{type}>({nameExpression}, {value}, {type}.Parse)";
     }
 }

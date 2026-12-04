@@ -14,6 +14,9 @@ namespace SuperCli.SourceGenerator;
 [Generator]
 public sealed class CommandGenerator : IIncrementalGenerator
 {
+    private static readonly DiagnosticDescriptor GenerationFailure = new("SCGEN001", "Source generation failed",
+        "Command source generation failed ({0})", "SuperCli", DiagnosticSeverity.Error, true);
+
     private const string CommandAttributeFullName = "SuperCli.Attributes.CommandAttribute";
     private const string CommandFilterAttributeFullName = "SuperCli.Attributes.CommandFilterAttribute";
     private const string GlobalOptionsAttributeFullName = "SuperCli.Attributes.GlobalOptionsAttribute";
@@ -150,16 +153,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令方法生成 Args 类和 ParseArgsFilter
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
         {
-            if (models.IsDefaultOrEmpty) return;
-
             var seenTypes = new HashSet<string>();
             var deduplicated = models
                 .Where(m => m is not null && seenTypes.Add(m.ContainingType))
@@ -173,8 +174,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -196,20 +197,18 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令生成路由分发方法
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(versionProvider),
+            allCommandClasses.Combine(versionProvider).Combine(pluginSettings),
             (spc, pair) =>
         {
-            var models = pair.Left;
-            var version = pair.Right;
-
-            if (models.IsDefaultOrEmpty) return;
+            if (pair.Right.Enabled) return;
+            var (models, version) = pair.Left;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -224,24 +223,24 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令生成帮助文本方法
         context.RegisterSourceOutput(
-            catalogInput,
-            (spc, combined) =>
+            catalogInput.Combine(pluginSettings),
+            (spc, input) =>
         {
+            if (input.Right.Enabled) return;
+            var combined = input.Left;
             var rootDescription = combined.Right;
             var innerCombined = combined.Left;
             var pair = innerCombined.Left;
             var version = innerCombined.Right;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
-
-            if (models.IsDefaultOrEmpty) return;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -259,8 +258,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -272,8 +271,6 @@ public sealed class CommandGenerator : IIncrementalGenerator
             var pair = input.Left;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
-
-            if (models.IsDefaultOrEmpty && !input.Right.Enabled) return;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -295,8 +292,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -314,8 +311,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -333,8 +330,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
     }

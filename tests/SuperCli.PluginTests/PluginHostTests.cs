@@ -1,0 +1,281 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using SuperCli.Exceptions;
+using SuperCli.Plugins;
+
+namespace SuperCli.PluginTests;
+
+[Collection("Plugin console")]
+public sealed class PluginHostTests : IDisposable
+{
+    private const string Entry = """
+        using System;
+        using System.Threading.Tasks;
+        using SuperCli;
+        namespace Sample;
+        public static class Entry
+        {
+            public static Func<string[], Task<int>> Build(string? path)
+            {
+                var builder = CliApplication.CreateBuilder();
+                if (path != null) builder.LoadPlugin(path);
+                return builder.Build().RunAsync;
+            }
+        }
+        """;
+    private const string Local = """
+        using SuperCli.Attributes;
+        namespace Sample;
+        [Command("calc")] public class Calculator
+        {
+            [Command("number")] public int Number(int x) => x;
+        }
+        """;
+    internal const string Globals = """
+        using SuperCli.Attributes;
+        namespace Sample;
+        [GlobalOptions] public class Options
+        {
+            [Option("--profile", ShortName="-p")] public string Profile { get; set; }
+            [Option("--count")] public int? Count { get; set; }
+        }
+        """;
+    private const string Scoped = """
+        using System;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using SuperCli;
+        using SuperCli.Attributes;
+        using SuperCli.Exceptions;
+        namespace Sample;
+        public class Filter(CommandExecuteContext scoped) : ICommandFilter
+        {
+            public async Task HandleAsync(CommandExecuteContext ctx, Func<CommandExecuteContext,Task> next)
+            {
+                if (!ReferenceEquals(scoped, ctx) || ctx.Items.Count != 0) throw new Exception("Invalid scope");
+                ctx.Items["filter"] = "called";
+                await next(ctx);
+            }
+        }
+        [Command("scope"), CommandFilter<Filter>]
+        public class Commands(CommandExecuteContext ctx, Options opts, IOutputFormatter formatter)
+        {
+            private static CancellationToken prior;
+            [Command("show")] public void Show([Argument] string value, CancellationToken ct)
+            {
+                Console.WriteLine($"{opts.Profile}/{opts.Count}/{formatter.Format}/{ctx.Items["filter"]}/{value.Length}/{ct.CanBeCanceled}/{ct == prior}");
+                prior = ct;
+            }
+            [Command("quiet")] public void Quiet() => throw new CommandExitException(23);
+            [Command("exit")] public void Exit() => throw new CommandExitException(24, "业务错误");
+        }
+        """;
+    private static readonly Lazy<Func<string?, Func<string[], Task<int>>>> Required = new(() => Compile(Entry, Local, Globals, Scoped));
+    private static readonly Lazy<Func<string?, Func<string[], Task<int>>>> Plain = new(() => Compile(Entry, Local));
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("supercli-中文-");
+
+    private static Func<string?, Func<string[], Task<int>>> Compile(params string[] source) =>
+        new GeneratorFixture(source, version: "1.2.3").Emit().GetType("Sample.Entry")!.GetMethod("Build")!
+            .CreateDelegate<Func<string?, Func<string[], Task<int>>>>();
+
+    private void WritePlugin(params string[] command)
+    {
+        var manifest = new PluginManifest(1, 1, "Extra", RuntimeInformation.RuntimeIdentifier, "extra.dll", "test", [],
+            [new(command, "插件帮助", "", [])]);
+        File.WriteAllText(Path.Combine(directory.FullName, manifest.Library), "invalid native library");
+        File.WriteAllText(Path.Combine(directory.FullName, "extra.supercli.json"),
+            JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    private static async Task<(int Code, string Output, string Error)> Run(Func<string[], Task<int>> app, params string[] args)
+    {
+        var (stdout, stderr, culture, ui) = (Console.Out, Console.Error, CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
+            Console.SetOut(output);
+            Console.SetError(error);
+            return (await app(args), output.ToString().Trim(), error.ToString().Trim());
+        }
+        finally
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = ui;
+        }
+    }
+
+    [Fact]
+    public async Task EmptyHostAcceptsEmptyDirectory()
+    {
+        var app = Compile(Entry)(directory.FullName);
+        var result = await Run(app);
+        Assert.Equal(0, result.Code);
+        Assert.Empty(result.Error);
+        Assert.Contains("Usage:", result.Output);
+        Assert.DoesNotContain("Commands:", result.Output);
+    }
+
+    [Fact]
+    public void ReferencedEmptyLibraryDoesNotIntroduceConsumerCompilerWarnings()
+    {
+        var auxiliary = new GeneratorFixture(["public class Auxiliary;"], assemblyName: "Auxiliary");
+        var host = new GeneratorFixture([Entry, Local], dependencies: [auxiliary.Compilation.ToMetadataReference()]);
+        Assert.DoesNotContain(host.Compilation.GetDiagnostics(), warning => warning.Id == "CS0436");
+        Assert.DoesNotContain(auxiliary.Compilation.GetDiagnostics(), warning => warning.Id is "CS1522" or "CS1998");
+    }
+
+    [Fact]
+    public async Task HostWithoutGlobalsCombinesRegisteredCommands()
+    {
+        WritePlugin("calc", "extra");
+        var app = Plain.Value(directory.FullName);
+        var help = await Run(app);
+        Assert.Contains("calc extra", help.Output);
+        Assert.Contains("calc number", help.Output);
+        Assert.Equal((7, "", ""), await Run(app, "calc", "number", "--x", "7"));
+    }
+
+    [Fact]
+    public async Task HelpVersionAndUnknownUseMergedMetadataBeforeRequiredGlobals()
+    {
+        WritePlugin("calc", "extra");
+        var app = Required.Value(directory.FullName);
+        foreach (var flag in new string?[] { null, "-h", "-?", "--help" })
+        {
+            string[] suffix = flag == null ? [] : [flag];
+            var root = await Run(app, suffix);
+            Assert.Equal(0, root.Code);
+            Assert.Empty(root.Error);
+            Assert.Contains("calc extra", root.Output);
+            Assert.Contains("calc number", root.Output);
+            var group = await Run(app, ["calc", .. suffix]);
+            Assert.Equal(0, group.Code);
+            Assert.Contains("插件帮助", group.Output);
+            Assert.Contains("number", group.Output);
+            if (flag != null)
+            {
+                var leaf = await Run(app, "calc", "extra", flag);
+                Assert.Equal(0, leaf.Code);
+                Assert.Contains("插件帮助", leaf.Output);
+                Assert.Empty(leaf.Error);
+                var local = await Run(app, "calc", "number", flag);
+                Assert.Equal(0, local.Code);
+                Assert.Contains("--x", local.Output);
+                Assert.Empty(local.Error);
+            }
+        }
+        Assert.Equal((0, "1.2.3", ""), await Run(app, "--version"));
+        var unknown = await Run(app, "calc", "未知", "--help");
+        Assert.Equal((1, (await Run(app, "calc")).Output, "Unknown command: 未知"), unknown);
+        foreach (var leaf in new[] { "number", "extra" })
+            Assert.Equal((1, "", "Required global option '--profile' was not provided."), await Run(app, "calc", leaf));
+        var invalidLibrary = await Run(app, "calc", "-p", "dev", "extra");
+        Assert.Equal(1, invalidLibrary.Code);
+        Assert.Contains("Could not load native library", invalidLibrary.Error);
+    }
+
+    [Fact]
+    public async Task EachRunSharesScopedOptionsFormatterAndContextWithLocalFilters()
+    {
+        var app = Required.Value(directory.FullName);
+        Assert.Equal((0, "dev/3/markdown/called/3/True/False", ""),
+            await Run(app, "scope", "-p", "dev", "show", "a b", "--output", "markdown", "--count", "3"));
+        Assert.Equal((0, "生产//json/called/0/True/False", ""), await Run(app, "--profile", "生产", "scope", "show", ""));
+        Assert.Equal((1, "", "Required global option '--profile' was not provided."), await Run(app, "scope", "show", "x"));
+        Assert.Equal((23, "", ""), await Run(app, "-p", "dev", "scope", "quiet"));
+        Assert.Equal((24, "", "业务错误"), await Run(app, "-p", "dev", "scope", "exit"));
+    }
+
+    [Theory]
+    [InlineData("Unknown output format 'bogus'", "--output", "bogus", "--help")]
+    [InlineData("requires a value", "--help", "-p")]
+    [InlineData("value '错误'", "--count", "错误", "--help")]
+    [InlineData("value '3000000000'", "--count", "3000000000", "--help")]
+    [InlineData("argument '--x'", "-p", "dev", "calc", "number", "--x")]
+    [InlineData("value '错误'", "-p", "dev", "calc", "number", "--x", "错误")]
+    public async Task ExplicitInvalidOptionsReportEnglishBindingErrors(string expected, params string[] args)
+    {
+        var result = await Run(Required.Value(directory.FullName), args);
+        Assert.Equal(1, result.Code);
+        Assert.Empty(result.Output);
+        Assert.Contains(expected, result.Error);
+    }
+
+    [Theory]
+    [InlineData("-p")]
+    [InlineData("--profile")]
+    [InlineData("--output")]
+    public void BuildRejectsPluginPathConsumedByGlobalParser(string segment)
+    {
+        WritePlugin("calc", segment);
+        var error = Assert.Throws<PluginConfigurationException>(() => Required.Value(directory.FullName));
+        Assert.Contains($"calc {segment}", error.Message);
+        Assert.Contains("Extra", error.Message);
+    }
+
+    [Fact]
+    public async Task StaticHostStillValidatesRequiredGlobalsBeforeHelp()
+    {
+        Assert.Equal((1, "", "Required global option '--profile' was not provided."), await Run(Required.Value(null), "--help"));
+    }
+
+    [Fact]
+    public async Task RequiredNumericGlobalDistinguishesMissingFromExplicitZero()
+    {
+        var build = Compile(Entry, Local, """
+            using SuperCli.Attributes;
+            namespace Sample;
+            [GlobalOptions] public class Options
+            {
+                [Option("--level")] public int Level { get; set; }
+            }
+            """);
+        var app = build(directory.FullName);
+        Assert.Equal(0, (await Run(app, "--help")).Code);
+        Assert.Equal((1, "", "Required global option '--level' was not provided."), await Run(app, "calc", "number", "--x", "7"));
+        Assert.Equal((7, "", ""), await Run(app, "--level", "0", "calc", "number", "--x", "7"));
+        var legacy = build(null);
+        Assert.Equal((7, "", ""), await Run(legacy, "calc", "number", "--x", "7"));
+    }
+
+    public void Dispose() => directory.Delete(true);
+}
+
+[Collection("Published plugins")]
+public sealed class PackagedPluginHostTests(PublishedPluginFixture packages, NativeProbeFixture native) : IClassFixture<NativeProbeFixture>
+{
+    [Fact]
+    public void PackagedHostReportsProjectVersionAndExecutesIndependentNativeLeaf()
+    {
+        var project = packages.CreateProject("AbiProbe");
+        File.WriteAllText(Path.Combine(project, "Program.cs"), """
+            using SuperCli;
+            var builder = CliApplication.CreateBuilder();
+            builder.LoadPlugin(args[0]);
+            return await builder.Build().RunAsync(args[1..]);
+            """);
+        File.WriteAllText(Path.Combine(project, "Options.cs"), PluginHostTests.Globals);
+        var output = Path.Combine(project, "out");
+        PublishedPluginFixture.DotNet(project, "build", "-c", "Release", "-p:Version=1.2.3", "-o", output).EnsureSuccess();
+        var host = Path.Combine(output, "AbiProbe.dll");
+        var plugin = native.Plugin.Value.Manifest;
+        var version = PublishedPluginFixture.DotNet(project, host, plugin, "--version");
+        version.EnsureSuccess();
+        Assert.Equal("1.2.3", version.Stdout.Trim());
+        var exit = PublishedPluginFixture.DotNet(project, host, plugin, "calc", "-p", "dev", "exit", "--code", "23");
+        Assert.Equal(23, exit.ExitCode);
+        Assert.Equal("Requested exit", exit.Stderr.Trim());
+        foreach (var value in new[] { "", "two words" })
+        {
+            var invalid = PublishedPluginFixture.DotNet(project, host, plugin, "calc", "-p", "dev profile",
+                "average", "--x", value, "--output", "markdown", "--y", "2");
+            Assert.Equal(1, invalid.ExitCode);
+            Assert.Equal($"Failed to parse value '{value}' for argument '--x'.", invalid.Stderr.Trim());
+        }
+    }
+}
