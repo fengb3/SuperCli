@@ -252,9 +252,8 @@ public static class CommandArgsEmitter
             }
             else
             {
-                var parseExpr = GetParseExpression(param, "commandArgs[i]");
-                c.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
-                c.AppendLine($"else arg{argIndex} = {parseExpr};");
+                var parseExpr = GetParseExpression(param.SpecialType, "name", "ParseArgsHelper.ReadOptionValue(commandArgs, ref i)");
+                c.AppendLine($"arg{argIndex} = {parseExpr};");
             }
 
             if (param.IsRequired)
@@ -283,9 +282,8 @@ public static class CommandArgsEmitter
                 }
                 else
                 {
-                    var parseExpr = GetParseExpression(param, "commandArgs[i]");
-                    i.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
-                    i.AppendLine($"else arg{pi} = {parseExpr};");
+                    var parseExpr = GetParseExpression(param.SpecialType, "name", "ParseArgsHelper.ReadOptionValue(commandArgs, ref i)");
+                    i.AppendLine($"arg{pi} = {parseExpr};");
                 }
 
                 if (param.IsRequired)
@@ -302,15 +300,18 @@ public static class CommandArgsEmitter
     {
         cls.Method(m =>
         {
-            m.WithName("TryIncrementIndex")
-             .WithReturnType("bool")
-             .WithParameters("ref int i", "int length")
+            m.WithName("ReadOptionValue")
+             .WithReturnType("string")
+             .WithParameters("ReadOnlySpan<string> args", "ref int index")
              .WithKeyword("public")
              .WithKeyword("static");
 
-            m.If(i => { i.Condition = "i + 1 >= length"; i.AppendLine("return false;"); });
-            m.AppendLine("i++;");
-            m.AppendLine("return true;");
+            m.If(i =>
+            {
+                i.Condition = "index + 1 >= args.Length";
+                i.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException($\"Option '{args[index]}' requires a value.\");");
+            });
+            m.AppendLine("return args[++index];");
         });
 
         cls.Method(m =>
@@ -325,17 +326,6 @@ public static class CommandArgsEmitter
             m.AppendLine("{");
             m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Failed to parse value '{value}' for argument '{name}'.\");");
             m.AppendLine("}");
-        });
-
-        cls.Method(m =>
-        {
-            m.WithName("ThrowArgumentParseFailed")
-             .WithParameters("string argName", "string value")
-             .WithKeyword("public")
-             .WithKeyword("static");
-
-            m.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException(");
-            m.AppendLine("    $\"Failed to parse value '{value}' for argument '--{argName}'.\");");
         });
 
         cls.Method(m =>

@@ -273,18 +273,20 @@ public sealed class PluginHostTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Unknown output format 'bogus'", "--output", "bogus", "--help")]
-    [InlineData("requires a value", "--help", "-p")]
-    [InlineData("value '错误'", "--count", "错误", "--help")]
-    [InlineData("value '3000000000'", "--count", "3000000000", "--help")]
-    [InlineData("argument '--x'", "-p", "dev", "calc", "number", "--x")]
-    [InlineData("value '错误'", "-p", "dev", "calc", "number", "--x", "错误")]
+    [InlineData("Unknown output format 'bogus'. Known formats: json, markdown.", "--output", "bogus", "--help")]
+    [InlineData("Option '-p' requires a value.", "--help", "-p")]
+    [InlineData("Failed to parse value '错误' for argument '--count'.", "--count", "错误", "--help")]
+    [InlineData("Failed to parse value '3000000000' for argument '--count'.", "--count", "3000000000", "--help")]
+    [InlineData("Option '--x' requires a value.", "-p", "dev", "calc", "number", "--x")]
+    [InlineData("Option '--X' requires a value.", "-p", "dev", "calc", "number", "--X")]
+    [InlineData("Failed to parse value '错误' for argument '--x'.", "-p", "dev", "calc", "number", "--x", "错误")]
+    [InlineData("Failed to parse value '错误' for argument '--X'.", "-p", "dev", "calc", "number", "--X", "错误")]
     public async Task ExplicitInvalidOptionsReportEnglishBindingErrors(string expected, params string[] args)
     {
         var result = await Run(Required.Value(directory.FullName), args);
         Assert.Equal(1, result.Code);
         Assert.Empty(result.Output);
-        Assert.Contains(expected, result.Error);
+        Assert.Equal(expected, result.Error);
     }
 
     [Fact]

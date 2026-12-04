@@ -231,14 +231,18 @@ public class PluginInvocationTests
     }
 
     [Theory]
-    [InlineData("bad")]
-    [InlineData(null)]
-    public void BindingReportsInvalidOrMissingOptionValues(string? value)
+    [InlineData("--x", null, "Option '--x' requires a value.")]
+    [InlineData("--X", null, "Option '--X' requires a value.")]
+    [InlineData("--x", "bad", "Failed to parse value 'bad' for argument '--x'.")]
+    [InlineData("--X", "错误", "Failed to parse value '错误' for argument '--X'.")]
+    [InlineData("--x", "", "Failed to parse value '' for argument '--x'.")]
+    [InlineData("--x", "--x", "Failed to parse value '--x' for argument '--x'.")]
+    public void BindingReportsInvalidOrMissingOptionValues(string option, string? value, string expected)
     {
-        string[] args = value == null ? ["calc", "number", "--x"] : ["calc", "number", "--x", value];
+        string[] args = value == null ? ["calc", "number", option] : ["calc", "number", option, value];
         var result = Invoke(Request("number", args));
         Assert.Equal(1, result.Code);
-        Assert.Contains("argument '--x'", result.Error);
+        Assert.Equal(expected, result.Error);
         Assert.DoesNotContain("ran", result.Output);
     }
 

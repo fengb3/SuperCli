@@ -81,8 +81,8 @@ function Get-HelpText([string]$Dir, [string[]]$Argv, [hashtable]$Environment = @
 function Assert-Command([string]$Dir, [string[]]$Argv, [string]$Output, [int]$Exit = 0, [string]$ErrorText = '') {
     $result = Run-Host $Dir $Argv $Exit
     Assert-Equal $result.stdout.TrimEnd() $Output
-    Assert-Equal $result.stderr.TrimEnd() $ErrorText
-    if ($ErrorText -ceq '') { Assert-Equal $result.stderr '' }
+    if ($ErrorText.Length -gt 0) { $ErrorText += [Environment]::NewLine }
+    Assert-Equal $result.stderr $ErrorText
 }
 function Test-Average([string]$Dir) {
     Assert-Command $Dir @('calc','average','--x','2','--y','4') '3'
@@ -181,6 +181,12 @@ foreach ($dir in $flavors) {
     Assert-Command $dir @('calc','exit','--code','23') '' 23 'Requested exit'
     Assert-Command $dir @('calc','average','--x','2') '' 1 "Required argument '--y' was not provided."
     Assert-Command $dir @('calc','average','--x','bad','--y','2') '' 1 "Failed to parse value 'bad' for argument '--x'."
+    foreach ($option in '--x','--X') {
+        foreach ($leafName in 'add','average') {
+            Assert-Command $dir @('calc',$leafName,$option) '' 1 "Option '$option' requires a value."
+            Assert-Command $dir @('calc',$leafName,$option,'错误') '' 1 "Failed to parse value '错误' for argument '$option'."
+        }
+    }
 
     $broken = "$dir-broken"
     Copy-Item -LiteralPath $dir -Destination $broken -Recurse
@@ -211,6 +217,18 @@ foreach ($dir in $flavors) {
         $failed = Run-Host $conflict @('--help') 1 @{FIXTURE_CULTURE='zh-CN'}
         Assert-Equal $failed.stdout ''
         Assert-Contains $failed.stderr @("Command path conflict: $($case.detail)",$case.source,"Plugin: Stats ($statsManifest)")
+    }
+
+    foreach ($field in 'schemaVersion','abiVersion') {
+        $incompatible = "$dir-版本不兼容-$field"
+        Copy-Item -LiteralPath $dir -Destination $incompatible -Recurse
+        $manifest = [IO.Path]::GetFullPath("$incompatible/plugins/MathExtras/MathExtras.supercli.json")
+        $catalog = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+        $catalog.$field = 2
+        $catalog | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $manifest -Encoding utf8
+        $failed = Run-Host $incompatible @('calc','add','--x','2','--y','4') 1 @{FIXTURE_CULTURE='zh-CN'}
+        Assert-Equal $failed.stdout ''
+        Assert-Equal $failed.stderr "Invalid plugin manifest '$manifest'. Unsupported '$field' value '2'. Expected 1.$nl"
     }
 }
 
@@ -260,16 +278,17 @@ foreach ($leaf in 'add','average') {
 Assert-Command $profile @('calc','-p','dev profile','average','--x','2','--y','4') '3'
 Assert-Command $profile @('--profile','dev','calc','add','--x','2','--y','4') '6'
 foreach ($bad in @(
-    @{argv=@('--output','invalid','--output','json','--help'); message="Unknown output format 'invalid'"},
-    @{argv=@('--help','-p'); message="requires a value"},
-    @{argv=@('--count','错误','--help'); message="value '错误'"},
-    @{argv=@('--count','3000000000','--help'); message="value '3000000000'"},
-    @{argv=@('-p','dev','calc','add','--x'); message="argument '--x'"},
-    @{argv=@('-p','dev','calc','add','--x','错误'); message="value '错误'"}
+    @{argv=@('--output','invalid','--output','json','--help'); message="Unknown output format 'invalid'. Known formats: json, markdown."},
+    @{argv=@('--help','-p'); message="Option '-p' requires a value."},
+    @{argv=@('--count','错误','--help'); message="Failed to parse value '错误' for argument '--count'."},
+    @{argv=@('--count','3000000000','--help'); message="Failed to parse value '3000000000' for argument '--count'."},
+    @{argv=@('-p','dev','calc','add','--x'); message="Option '--x' requires a value."},
+    @{argv=@('-p','dev','calc','add','--X'); message="Option '--X' requires a value."},
+    @{argv=@('-p','dev','calc','add','--x','错误'); message="Failed to parse value '错误' for argument '--x'."}
 )) {
     $result = Run-Host $profile $bad.argv 1 @{FIXTURE_CULTURE='zh-CN'}
     Assert-Equal $result.stdout ''
-    Assert-Contains $result.stderr @($bad.message)
+    Assert-Equal $result.stderr ($bad.message + $nl)
 }
 
 # Verify the literal project and command in the guide actually shipped by this SDK.
@@ -287,6 +306,7 @@ $guideHost = Join-Path $run 'guide-host'
 $null = [IO.Directory]::CreateDirectory($guideHost)
 Get-ChildItem -LiteralPath $managedDir -File | Copy-Item -Destination $guideHost
 Install-Plugin $guideOutput $guideHost MathExtras
+Assert-Contains (Get-HelpText $guideHost @('--help')) @('calc average')
 Assert-Contains (Get-HelpText $guideHost @('calc','--help')) @('average')
 Assert-Contains (Get-HelpText $guideHost @('calc','average','--help')) @('--x','--y','calc average --x 2 --y 4')
 Test-Average $guideHost
