@@ -103,7 +103,7 @@ public static class CommandHelpEmitter
             {
                 var fullCommandPath = $"{model.FullClassCommandPath} {method.CommandName}";
                 var segments = fullCommandPath.Split(' ');
-                var sanitizedId = method.Id.Replace('.', '_');
+                var sanitizedId = method.Id;
 
                 current = root;
                 for (int i = 0; i < segments.Length; i++)
@@ -121,7 +121,7 @@ public static class CommandHelpEmitter
                 current.MethodSummary = method.Summary;
                 current.Parameters = method.Parameters.Where(p => !p.IsExcluded).ToList();
                 current.FullCommandName = fullCommandPath;
-                current.Example = method.Example.Replace('\n', ' ');
+                current.Example = string.Join(" ", method.Example.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0));
             }
         }
 
@@ -221,7 +221,7 @@ public static class CommandHelpEmitter
 
     private static void EmitHelpField(TypeOption cls, HelpNode node, string pathLabel, string? globalOptionsHelp)
     {
-        var fieldName = $"Help_Text_{CommandDispatchEmitter.ToMethodName(pathLabel)}";
+        var fieldName = $"Help_Text_{GeneratedIdentifier.Encode(pathLabel)}";
         var helpText = BuildHelpText(node, pathLabel, globalOptionsHelp);
 
         var initializer = SymbolDisplay.FormatLiteral(helpText, true);

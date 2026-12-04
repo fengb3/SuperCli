@@ -163,6 +163,7 @@ public class CommandCatalogGeneratorTests
 
     [Theory]
     [InlineData("[GlobalOptions] public class Globals { }", "SCGEN101", "[GlobalOptions]")]
+    [InlineData("[GlobalOptions] public record Globals;", "SCGEN101", "[GlobalOptions]")]
     [InlineData("[Command(\"c\")] public class C { [Command(\"a\")] public void A(string output) { } }", "SCGEN102", "--output")]
     [InlineData("[Command(\"c\")] public class C { [Command(\"a\")] public void A(string help) { } }", "SCGEN102", "--help")]
     [InlineData("[Command(\"c\")] public class C { [Command(\"a\")] public void A(bool version) { } }", "SCGEN102", "--version")]
@@ -216,6 +217,51 @@ public class CommandCatalogGeneratorTests
         var host = (HostCommandCatalog)hostType.GetMethod("CreateHostCatalog")!.Invoke(null, null)!;
         Assert.Equal(2, host.Commands.Select(c => c.MethodName).Distinct().Count());
     }
+
+    [Fact]
+    public void ExamplePreservesBlankLinesAndRelativeIndentationInHelpAndFingerprint()
+    {
+        const string source = """
+            using SuperCli.Attributes;
+            [Command("calc")] public class Math {
+                /// <example>
+                /// calc run
+                ///
+                ///   --x 2
+                /// </example>
+                [Command("run")] public void Run() {}
+            }
+            """;
+        var catalog = Metadata(new GeneratorFixture([source], true).Emit());
+        const string expected = "calc run\n\n  --x 2";
+        Assert.Equal(expected, catalog.GetProperty("commands")[0].GetProperty("example").GetString());
+        var noBlankLine = source.ReplaceLineEndings("\n").Replace("    ///\n", "");
+        var collapsed = Metadata(new GeneratorFixture([noBlankLine], true).Emit());
+        Assert.NotEqual(catalog.GetProperty("catalogId").GetString(), collapsed.GetProperty("catalogId").GetString());
+        var unindented = Metadata(new GeneratorFixture([source.Replace("///   --x", "/// --x")], true).Emit());
+        Assert.NotEqual(catalog.GetProperty("catalogId").GetString(), unindented.GetProperty("catalogId").GetString());
+        var host = ReadHost(new GeneratorFixture([source]).Emit());
+        var tree = new PluginCommandTree(host, []);
+        Assert.Contains(expected, tree.RenderHelp(tree.Route(["calc", "run", "--help"])));
+    }
+
+    [Fact]
+    public void DistinctQualifiedSymbolsWithUnderscoresReachBuildConflictReporting()
+    {
+        const string source = """
+            using SuperCli.Attributes;
+            namespace A.B_C { [Command("calc")] public class Tool { [Command("run")] public void Run() {} } }
+            namespace A_B.C { [Command("calc")] public class Tool { [Command("run")] public void Run() {} } }
+            """;
+        var host = ReadHost(new GeneratorFixture([source]).Emit());
+        var error = Assert.Throws<Exceptions.PluginConfigurationException>(() => new PluginCommandTree(host, []));
+        Assert.Contains("Host: A.B_C.Tool.Run", error.Message);
+        Assert.Contains("Host: A_B.C.Tool.Run", error.Message);
+        Assert.Equal(2, Metadata(new GeneratorFixture([source], true).Emit()).GetProperty("commands").GetArrayLength());
+    }
+
+    private static HostCommandCatalog ReadHost(Assembly assembly) => (HostCommandCatalog)assembly
+        .GetType("SuperCli.GeneratedCommandCatalog", true)!.GetMethod("CreateHostCatalog")!.Invoke(null, null)!;
 
     private static ServiceProvider Services(Assembly a) => new ServiceCollection()
         .AddTransient(a.GetType("Sample.Calc", true)!).AddTransient(a.GetType("Sample.Filter", true)!).BuildServiceProvider();

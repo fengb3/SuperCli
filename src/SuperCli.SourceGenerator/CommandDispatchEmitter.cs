@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Globalization;
-using System.Text;
 using Microsoft.CodeAnalysis.CSharp;
 using Fengb3.EasyCodeBuilder.Csharp;
 using Fengb3.EasyCodeBuilder.Csharp.OptionConfigurations;
@@ -102,7 +100,7 @@ public static class CommandDispatchEmitter
             {
                 var fullCommandPath = $"{model.FullClassCommandPath} {method.CommandName}";
                 var segments = fullCommandPath.Split(' ');
-                var sanitizedId = method.Id.Replace('.', '_');
+                var sanitizedId = method.Id;
 
                 var current = root;
                 for (int i = 0; i < segments.Length; i++)
@@ -179,7 +177,7 @@ public static class CommandDispatchEmitter
 
             foreach (var child in root.Children)
             {
-                var methodName = ToMethodName(child.Key);
+                var methodName = GeneratedIdentifier.Encode(child.Key);
                 s.Case(c =>
                 {
                     c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
@@ -216,7 +214,7 @@ public static class CommandDispatchEmitter
     /// </summary>
     private static void EmitDispatchMethod(MethodOption m, DispatchNode node, string pathLabel)
     {
-        var methodName = ToMethodName(pathLabel);
+        var methodName = GeneratedIdentifier.Encode(pathLabel);
         var argIndex = node.Depth + 1;
         var helpField = $"CommandHelp.Help_Text_{methodName}";
 
@@ -258,7 +256,7 @@ public static class CommandDispatchEmitter
                     // 叶子节点：检查 help flag，然后执行命令
                     var leaf = child.Value;
                     var sanitizedId = leaf.SanitizedMethodId!;
-                    var leafHelpField = $"CommandHelp.Help_Text_{ToMethodName($"{pathLabel} {child.Key}")}";
+                    var leafHelpField = $"CommandHelp.Help_Text_{GeneratedIdentifier.Encode($"{pathLabel} {child.Key}")}";
                     var checkIndex = argIndex + 1;
                     s.Case(c =>
                     {
@@ -279,7 +277,7 @@ public static class CommandDispatchEmitter
                 else
                 {
                     // 分支节点：调用下一层 Dispatch_ 方法
-                    var childMethodName = ToMethodName($"{pathLabel} {child.Key}");
+                    var childMethodName = GeneratedIdentifier.Encode($"{pathLabel} {child.Key}");
                     s.Case(c =>
                     {
                         c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
@@ -291,20 +289,6 @@ public static class CommandDispatchEmitter
 
         // 未匹配任何子命令 → throw CommandNotFoundException
         m.AppendLine($"throw new global::SuperCli.Exceptions.CommandNotFoundException(args[{argIndex}], {helpField});");
-    }
-
-    /// <summary>
-    /// 将命令段路径转换为合法的 C# 方法名（用下划线连接）。
-    /// </summary>
-    internal static string ToMethodName(string path)
-    {
-        var name = new StringBuilder();
-        foreach (var ch in path)
-        {
-            if (char.IsLetterOrDigit(ch)) name.Append(ch);
-            else name.Append('_').Append(((int)ch).ToString("X4", CultureInfo.InvariantCulture));
-        }
-        return name.ToString();
     }
 
     /// <summary>

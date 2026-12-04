@@ -111,8 +111,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
         });
 
         var globalDeclarations = context.SyntaxProvider.ForAttributeWithMetadataName(GlobalOptionsAttributeFullName,
-            static (node, _) => node is ClassDeclarationSyntax,
-            static (ctx, _) => ((ClassDeclarationSyntax)ctx.TargetNode).Identifier.GetLocation());
+            static (node, _) => node is TypeDeclarationSyntax,
+            static (ctx, _) => ((TypeDeclarationSyntax)ctx.TargetNode).Identifier.GetLocation());
         context.RegisterSourceOutput(globalDeclarations.Combine(pluginSettings), (spc, input) =>
         {
             if (input.Right.Enabled)
@@ -397,7 +397,6 @@ public sealed class CommandGenerator : IIncrementalGenerator
         CollectFilterTypes(typeSymbol.GetAttributes(), model.ClassFilters, FullyQualifiedFormat);
 
         // Iterate methods, find those with [Command]
-        var methodNameOverloadIndex = new Dictionary<string, int>();
         foreach (var member in typeSymbol.GetMembers())
         {
             if (member is not IMethodSymbol method)
@@ -433,17 +432,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
             if (methodCommandName is null)
                 continue;
 
-            // 计算重载索引
-            if (!methodNameOverloadIndex.TryGetValue(method.Name, out var overloadIndex))
-                overloadIndex = 0;
-            methodNameOverloadIndex[method.Name] = overloadIndex + 1;
-
+            var signature = method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
             var methodModel = new CommandMethodModel
             {
-                Id = $"{model.ContainingType}_{method.Name}_{overloadIndex}",
+                Id = GeneratedIdentifier.Encode(signature),
                 CommandName = methodCommandName,
                 MethodName = method.Name,
-                Signature = method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                Signature = signature,
                 ContainingType = model.ContainingType,
                 Summary = "",
                 Location = method.Locations.FirstOrDefault(),
@@ -456,7 +451,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             {
                 var docLines = CollectDocCommentLines(methodDecl);
                 methodModel.Summary = ExtractXmlElement(docLines, "summary");
-                methodModel.Example = ExtractXmlElement(docLines, "example", "\n");
+                methodModel.Example = ExtractExample(docLines);
             }
 
             // 提取参数描述
@@ -679,7 +674,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         // 查找所有 <param name="...">...</param> 块
         for (int i = 0; i < lines.Count; i++)
         {
-            var line = lines[i];
+            var line = lines[i].Trim();
             if (!line.StartsWith("<param")) continue;
 
             // 提取 name 属性值
@@ -727,7 +722,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// 收集语法节点前所有 /// 注释行的纯文本内容（去除 /// 前缀和首尾空白）。
+    /// 去除 /// 及紧随其后的一个排版空格，保留作者的示例缩进。
     /// 同时检查 SingleLineDocumentationCommentTrivia 和 SingleLineCommentTrivia 以兼容不同 DocumentationMode。
     /// </summary>
     private static List<string> CollectDocCommentLines(SyntaxNode node)
@@ -746,7 +741,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             {
                 var trimmed = rawLine.TrimStart();
                 if (!trimmed.StartsWith("///")) continue;
-                var content = trimmed.Substring(3).Trim();
+                var content = trimmed.Substring(trimmed.StartsWith("/// ", System.StringComparison.Ordinal) ? 4 : 3);
                 result.Add(content);
             }
         }
@@ -757,7 +752,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
     /// <summary>
     /// 从已收集的文档注释行中提取指定 XML 元素的文本内容。
     /// </summary>
-    private static string ExtractXmlElement(List<string> lines, string tagName, string separator = " ")
+    private static string ExtractXmlElement(List<string> lines, string tagName)
     {
         var openTag = $"<{tagName}>";
         var closeTag = $"</{tagName}>";
@@ -801,7 +796,26 @@ public sealed class CommandGenerator : IIncrementalGenerator
             }
         }
 
-        return string.Join(separator, contentLines);
+        return string.Join(" ", contentLines);
+    }
+
+    private static string ExtractExample(List<string> lines)
+    {
+        const string startTag = "<example>";
+        const string endTag = "</example>";
+        var docs = string.Join("\n", lines);
+        var start = docs.IndexOf(startTag, System.StringComparison.Ordinal);
+        if (start < 0) return "";
+        start += startTag.Length;
+        var end = docs.IndexOf(endTag, start, System.StringComparison.Ordinal);
+        if (end < 0) return "";
+        var example = docs.Substring(start, end - start);
+        if (!example.Contains("\n")) return example.Trim();
+        var content = example.Split('\n');
+        // Exclude the formatting on the opening and closing tag lines themselves.
+        var first = string.IsNullOrWhiteSpace(content[0]) ? 1 : 0;
+        var last = content.Length - (string.IsNullOrWhiteSpace(content[content.Length - 1]) ? 1 : 0);
+        return string.Join("\n", content, first, last - first);
     }
 
     /// <summary>

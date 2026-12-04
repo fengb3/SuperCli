@@ -46,7 +46,7 @@ public static class CommandArgsEmitter
 
                 foreach (var method in model.Methods)
                 {
-                    var sanitizedId = method.Id.Replace('.', '_');
+                    var sanitizedId = method.Id;
                     var nonExcludedParams = method.Parameters.Where(p => !p.IsExcluded).ToList();
 
                     // 生成 Args record（primary constructor，不可变）

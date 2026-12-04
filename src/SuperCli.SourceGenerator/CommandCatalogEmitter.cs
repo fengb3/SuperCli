@@ -100,7 +100,7 @@ internal static class CommandCatalogEmitter
                     MethodName = overloads[method.MethodName].Count() > 1
                         ? method.Signature : model.ContainingType + "." + method.MethodName,
                     Location = method.Location,
-                    Pipeline = "CommandFiltersPipelines.LoadFiltersAndCall_" + method.Id.Replace('.', '_'),
+                    Pipeline = "CommandFiltersPipelines.LoadFiltersAndCall_" + method.Id,
                     Parameters = method.Parameters.Where(p => !p.IsExcluded).Select(p => new Parameter
                     {
                         Name = "--" + p.KebabName, Kind = p.IsPositional ? "argument" : "option", Type = p.DisplayType,

@@ -61,7 +61,7 @@ public static class CommandFilterEmitter
         CommandMethodModel method,
         CommandClassModel model)
     {
-        var sanitizedId = method.Id.Replace('.', '_');
+        var sanitizedId = method.Id;
 
         // 合并类级 + 方法级 filters（类级在前）
         var userFilters = model.ClassFilters.Concat(method.Filters).ToList();
