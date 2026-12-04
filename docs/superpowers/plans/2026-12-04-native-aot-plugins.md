@@ -35,6 +35,7 @@
 | `src/SuperCli/` | 当前 `CliApplicationBuilder.cs` 只持有 `Services`。在运行时库放清单、合并树和原生调用代码，供所有宿主复用。 |
 | `src/SuperCli.SourceGenerator/` | `CommandGenerator.cs` 分别驱动帮助、dispatch、builder、参数、过滤器和输出生成。保留已有静态 emitters，增加目录和插件入口。 |
 | `src/SuperCli.PluginSdk/`（新增） | 插件作者引用的 NuGet 包，含模式设置和发布任务。读取编译后的元数据，补全平台字段。 |
+| [插件 SDK 开发 skill](../../../skill/supercli-plugin-sdk/SKILL.md) | 插件作者指南，包含独立类库、SDK 生成的部署文件和原宿主验收示例。任务 5 将它装入 SDK 包并验证安装，任务 8 用已发布宿主验证指南示例。 |
 | `tests/SuperCli.PluginTests/`、`tests/PluginFixtures/`（新增） | 前者用 xUnit 测协议、生成结果和生命周期，后者作为独立 NuGet 消费者，在真实发布目录验收。 |
 | `tests/SuperCli.IntegrationTests/` | 已有 `CliRunner` 固定运行 `src/SuperCli.Demo/bin/Debug/net10.0/SuperCli.Demo.exe`。在 Windows 根目录先构建 Debug，再运行这组测试。 |
 
@@ -109,6 +110,7 @@ dotnet test $legacy -c Debug --no-build
 - [ ] 运行 `dotnet test $pt --filter FullyQualifiedName~PluginPackageTests`，预期本地 SDK 包或清单缺失。测试使用每次唯一的本地预发布版本，`dotnet pack` 时将同一版本同时传给两个包及 nuspec 的依赖。
 - [ ] 在 props 设置插件模式、`PublishAot=true`、`NativeLib=Shared`、`AllowUnsafeBlocks=true`，由 targets 用 `CompilerVisibleProperty` 暴露 `SuperCliPluginMode`、`SuperCliPluginId`。测试夹具先在临时副本还原依赖，再运行 `dotnet publish -c Release -r win-x64`，将 nupkg 作为唯一 SuperCli 来源。通用 .NET 依赖仍走已配置的 NuGet 源。
 - [ ] 在 `ComputeLinkedFilesToPublish` 改写 `@(IntermediateAssembly)` 前保存托管实现程序集路径。在 `CopyNativeBinary` 后取 `$(NativeBinary)` 的实际文件名并核对发布目录。以 `PEReader`/`MetadataReader` 定位程序集级 `System.Reflection.AssemblyMetadataAttribute`、解码指定键，补 RID 和库名，写入同主名的 `*.supercli.json`。用一个静态初始化会抛错的样例验证提取过程只读 PE，并检查重新发布会更新清单。重跑本任务测试，预期从真实 nupkg 生成可配对的两个发布文件。
+- [ ] 在 `PluginPackageTests` 加入 `SdkInstallsPluginAuthorSkill`，先解包断言 `build/skill/supercli-plugin-sdk/SKILL.md` 与仓库源文件逐字节一致，再构建仅引用 SDK 的临时消费者，断言项目根下 `.agents/skills/supercli-plugin-sdk/SKILL.md` 内容相同。运行 `dotnet test $pt --filter FullyQualifiedName~SdkInstallsPluginAuthorSkill`，预期先因缺少文件而失败。在 SDK 的 nuspec 打入 `skill/supercli-plugin-sdk/`，在 SDK targets 沿用宿主 skill 的安装约定，包括 `SuperCliSkillRoot`、`SuperCliInstallSkill=false` 和 `.claude/skills/supercli-plugin-sdk` 链接。重跑测试覆盖默认安装、重复构建、自定义根目录和关闭安装。
 - [ ] `git commit -m "feat: package the plugin SDK and emit manifests on publish"`
 
 ### 任务 6　宿主惰性加载原生库并传递调用状态
@@ -173,6 +175,7 @@ dotnet test $legacy -c Debug --no-build
 | 设计验收项 | 可复核的位置 |
 | --- | --- |
 | 两类宿主、真实同 RID、先发布宿主、独立发布插件、哈希不变 | 任务 8 的阶段顺序、两个宿主对同一份库的输出与三个哈希 |
+| 插件作者拿到与 SDK 同版本的开发 skill 并能照例执行 | 任务 5 检查包内和安装后的指南。任务 8 采用指南中的 `calc average` 示例核对根与叶子帮助、实际输出及宿主哈希。 |
 | 宿主与两个插件共享组，三级帮助、选项、示例及未知命令 | 任务 2 的顺序及来源测试，任务 7 的 stdout/stderr，任务 8 的真实进程 |
 | 必填全局项与显式格式错误 | 任务 7 的分支断言和任务 8 的必填 profile 发布宿主 |
 | 坏库、缺导出、指纹错配与惰性加载 | 任务 4 的指纹校验，任务 6 的实际调用，任务 8 的损坏部署副本 |
