@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -32,13 +33,15 @@ internal sealed class GeneratorFixture
         Diagnostics = diagnostics;
     }
 
-    public Assembly Emit()
+    public Assembly Emit(AssemblyLoadContext? context = null)
     {
         using var stream = new MemoryStream();
         var result = Compilation.Emit(stream);
         var errors = Diagnostics.Concat(result.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error);
         Assert.Equal("", string.Join(Environment.NewLine, errors));
-        return Assembly.Load(stream.ToArray());
+        if (context == null) return Assembly.Load(stream.ToArray());
+        stream.Position = 0;
+        return context.LoadFromStream(stream);
     }
 
     private sealed class OptionsProvider(Dictionary<string, string> values) : AnalyzerConfigOptionsProvider

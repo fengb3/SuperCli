@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Text.Json;
 using SuperCli.Exceptions;
 using SuperCli.Plugins;
@@ -130,7 +131,7 @@ public sealed class PluginHostTests : IDisposable
     }
 
     [Fact]
-    public void EmptyStartupUsesPublicCliApplicationReturnedByReferencedCommandLibrary()
+    public async Task EmptyStartupUsesLibraryFactoryAndPluginEnabledBuilder()
     {
         var library = new GeneratorFixture([Local, """
             using SuperCli;
@@ -141,21 +142,72 @@ public sealed class PluginHostTests : IDisposable
             """], assemblyName: "CommandLibrary");
         var auxiliary = new GeneratorFixture(["public class Auxiliary;"], assemblyName: "Auxiliary");
         var startup = new GeneratorFixture(["""
+            using System;
             using System.Threading.Tasks;
             using SuperCli;
             public static class Startup
             {
-                public static Task<int> Run(string[] args)
+                public static Func<string[], Task<int>> Build(string path)
                 {
-                    CliApplication app = LibraryApp.Create();
-                    return app.RunAsync(args);
+                    if (path == null)
+                    {
+                        CliApplication app = LibraryApp.Create();
+                        return app.RunAsync;
+                    }
+                    return CliApplication.CreateBuilder().LoadPlugin(path).Build().RunAsync;
                 }
             }
             """], dependencies: [library.Compilation.ToMetadataReference(), auxiliary.Compilation.ToMetadataReference()]);
-        using var stream = new MemoryStream();
-        var emit = startup.Compilation.Emit(stream);
-        Assert.Empty(emit.Diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error || d.Id == "CS0436"));
-        Assert.True(emit.Success);
+        var context = new AssemblyLoadContext("CommandLibrary host", isCollectible: true);
+        try
+        {
+            library.Emit(context);
+            var build = startup.Emit(context).GetType("Startup")!.GetMethod("Build")!
+                .CreateDelegate<Func<string?, Func<string[], Task<int>>>>();
+            Assert.DoesNotContain(startup.Compilation.GetDiagnostics(), d => d.Id == "CS0436");
+            Assert.Equal((7, "", ""), await Run(build(null), "calc", "number", "--x", "7"));
+            WritePlugin("calc", "extra");
+            var app = build(directory.FullName);
+            Assert.Equal((8, "", ""), await Run(app, "calc", "number", "--x", "8"));
+            var help = await Run(app, "--help");
+            Assert.Equal(0, help.Code);
+            Assert.Contains("calc number", help.Output);
+            Assert.Contains("calc extra", help.Output);
+
+            var own = new GeneratorFixture([Entry, """
+                using SuperCli.Attributes;
+                namespace Launcher;
+                [Command("own")] public class LocalCommand
+                {
+                    [Command("run")] public int Run() => 9;
+                }
+                """], assemblyName: "OwnLauncher", dependencies: [library.Compilation.ToMetadataReference()]);
+            var ownBuild = own.Emit(context).GetType("Sample.Entry")!.GetMethod("Build")!
+                .CreateDelegate<Func<string?, Func<string[], Task<int>>>>();
+            Assert.Equal((9, "", ""), await Run(ownBuild(directory.FullName), "own", "run"));
+        }
+        finally { context.Unload(); }
+    }
+
+    [Fact]
+    public void EmptyStartupCanStillUseAnOlderLibraryFactoryWithoutTheBuildBridge()
+    {
+        var library = new GeneratorFixture(["""
+            namespace SuperCli { public sealed class CliApplication { } }
+            public static class LegacyFactory
+            {
+                public static SuperCli.CliApplication Create() => new();
+            }
+            """], assemblyName: "LegacyCommands");
+        var startup = new GeneratorFixture(["""
+            using SuperCli;
+            public static class Startup
+            {
+                public static CliApplication Create() => LegacyFactory.Create();
+            }
+            """], dependencies: [library.Compilation.ToMetadataReference()]);
+        startup.Emit();
+        Assert.DoesNotContain(startup.Compilation.GetDiagnostics(), d => d.Id == "CS0436");
     }
 
     [Fact]

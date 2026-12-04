@@ -93,6 +93,9 @@ public static class CliApplicationBuilderEmitter
                     return builder;
                 }
 
+                public static CliApplication Build(CliApplicationBuilder builder)
+                    => CliApplicationBuilderExtensions.Build(builder);
+
                 public async Task<int> RunAsync(string[] args)
                 {
                     using var cts = new CancellationTokenSource();
