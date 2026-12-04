@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.CodeAnalysis;
 
@@ -7,6 +8,16 @@ namespace SuperCli.SourceGenerator;
 
 internal static class GeneratedIdentifier
 {
+    internal static string ForMethod(string signature)
+    {
+        using var sha256 = SHA256.Create();
+        var digest = sha256.ComputeHash(Encoding.UTF8.GetBytes(signature));
+        var identifier = new StringBuilder("M", 65);
+        foreach (var octet in digest)
+            identifier.Append(octet.ToString("x2", CultureInfo.InvariantCulture));
+        return identifier.ToString();
+    }
+
     // Encode delimiters and the escape marker itself, so distinct names stay distinct in C#.
     internal static string Encode(string value)
     {

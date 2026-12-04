@@ -435,7 +435,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             var signature = method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
             var methodModel = new CommandMethodModel
             {
-                Id = GeneratedIdentifier.Encode(signature),
+                Id = GeneratedIdentifier.ForMethod(signature),
                 CommandName = methodCommandName,
                 MethodName = method.Name,
                 Signature = signature,

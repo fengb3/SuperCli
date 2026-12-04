@@ -260,6 +260,23 @@ public class CommandCatalogGeneratorTests
         Assert.Equal(2, Metadata(new GeneratorFixture([source], true).Emit()).GetProperty("commands").GetArrayLength());
     }
 
+    [Fact]
+    public void LongCommandSignatureCompilesInStaticHost()
+    {
+        var parameters = string.Join(", ", Enumerable.Range(0, 90).Select(i => $"string p{i}"));
+        var source = $$"""
+            using SuperCli.Attributes;
+            namespace Sample;
+            [Command("tool")] public class Tool {
+                [Command("run")] public void Run({{parameters}}) {}
+            }
+            """;
+        var host = ReadHost(new GeneratorFixture([source]).Emit());
+        var command = Assert.Single(host.Commands);
+        Assert.Equal("Sample.Tool.Run", command.MethodName);
+        Assert.Equal(90, command.Command.Parameters.Length);
+    }
+
     private static HostCommandCatalog ReadHost(Assembly assembly) => (HostCommandCatalog)assembly
         .GetType("SuperCli.GeneratedCommandCatalog", true)!.GetMethod("CreateHostCatalog")!.Invoke(null, null)!;
 
