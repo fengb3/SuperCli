@@ -314,6 +314,54 @@ public sealed class PluginHostTests : IDisposable
         Assert.Contains("Extra", error.Message);
     }
 
+    [Theory]
+    [InlineData("--hostname", "-h", "-h")]
+    [InlineData("--hostname", "-?", "-?")]
+    [InlineData("--help", "-x", "--help")]
+    [InlineData("--version", "-x", "--version")]
+    [InlineData("--hostname", "--output", "--output")]
+    public async Task PluginBuildRejectsFrameworkSpellingOnHostGlobal(string name, string alias, string reserved)
+    {
+        var build = Compile(Entry, Local, $$"""
+            using SuperCli.Attributes;
+            namespace Sample;
+            [GlobalOptions] public class Options
+            {
+                [Option("{{name}}", ShortName="{{alias}}")] public bool HostSetting { get; set; }
+            }
+            """);
+        Assert.Equal((5, "", ""), await Run(build(null), "calc", "number", "--x", "5"));
+        var (culture, ui) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN");
+            var error = Assert.Throws<PluginConfigurationException>(() => build(directory.FullName));
+            Assert.Equal($"Framework option '{reserved}' conflicts with host global option '{name}' (Sample.Options.HostSetting).",
+                error.Message);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = ui;
+        }
+    }
+
+    [Fact]
+    public async Task CommandPathCanContainLiteralArgumentSeparator()
+    {
+        var app = Compile(Entry, """
+            using System;
+            using SuperCli.Attributes;
+            namespace Sample;
+            [Command("r")] public class Commands
+            {
+                [Command("--")] public void Echo([Argument] string value) => Console.WriteLine($"[{value}]");
+            }
+            """)(directory.FullName);
+        Assert.Equal((0, "[two words]", ""), await Run(app, "r", "--", "two words"));
+        Assert.Equal((0, "[]", ""), await Run(app, "r", "--", "", "--", "--unknown", "ignored"));
+    }
+
     [Fact]
     public async Task StaticHostStillValidatesRequiredGlobalsBeforeHelp()
     {
@@ -345,6 +393,49 @@ public sealed class PluginHostTests : IDisposable
 [Collection("Published plugins")]
 public sealed class PackagedPluginHostTests(PublishedPluginFixture packages, NativeProbeFixture native) : IClassFixture<NativeProbeFixture>
 {
+    [Fact]
+    public void PublicRunAsyncReturnsBeforeNativeCommandIsReleased()
+    {
+        var project = packages.CreateProject("AbiProbe");
+        File.WriteAllText(Path.Combine(project, "Program.cs"), """
+            using SuperCli;
+            using SuperCli.Attributes;
+
+            var app = CliApplication.CreateBuilder().LoadPlugin(args[0]).Build();
+            var signal = args[1];
+            // The caller must get the pending task before it can release the plugin.
+            // Bound the subprocess even if RunAsync blocks before its first await.
+            using var guard = new Timer(_ =>
+            {
+                Console.Error.WriteLine("Timed out waiting for the public RunAsync rendezvous.");
+                Environment.Exit(90);
+            }, null, TimeSpan.FromSeconds(15), Timeout.InfiniteTimeSpan);
+            var pending = app.RunAsync(["calc", "wait", "--signal", signal]);
+            while (!File.Exists(signal + ".ready")) await Task.Delay(10);
+            if (pending.IsCompleted) return 91;
+            Console.WriteLine($"local={await app.RunAsync(["control", "release", "--signal", signal])}");
+            Console.WriteLine($"wait={await pending}");
+            return await app.RunAsync(["calc", "average", "--x", "2", "--y", "4"]);
+
+            [Command("control")] public class Control
+            {
+                [Command("release")] public int Release(string signal)
+                {
+                    File.WriteAllText(signal + ".done", "");
+                    return 17;
+                }
+            }
+            """);
+        var output = Path.Combine(project, "out");
+        PublishedPluginFixture.DotNet(project, "build", "-c", "Release", "-o", output).EnsureSuccess();
+        var result = PublishedPluginFixture.DotNet(project, Path.Combine(output, "AbiProbe.dll"),
+            native.Plugin.Value.Manifest, Path.Combine(project, "signal"));
+        result.EnsureSuccess();
+        Assert.Equal(["ready", "local=17", "wait=0", "3"],
+            result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Empty(result.Stderr);
+    }
+
     [Fact]
     public void PackagedHostReportsProjectVersionAndExecutesIndependentNativeLeaf()
     {

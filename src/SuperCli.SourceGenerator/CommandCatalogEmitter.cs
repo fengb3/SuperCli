@@ -131,7 +131,8 @@ internal static class CommandCatalogEmitter
         {
             var details = o.IsRequired ? "(required)" : o.DefaultValueDisplay == null ? "" : $"(default: {o.DefaultValueDisplay})";
             var help = (o.Description + " " + details).Trim();
-            return $"new({Literal(o.CliName)}, {Literal(o.ShortName)}, {Literal(help)})";
+            var property = Literal($"{globals.ContainingType}.{o.PropertyName}");
+            return $"new({Literal(o.CliName)}, {Literal(o.ShortName)}, {Literal(help)}) {{ PropertyName = {property} }}";
         }) ?? Enumerable.Empty<string>();
         var groups = catalog.Groups.Select(g => $"new({PathExpression(g.Path)}, {Literal(g.Summary)})");
         var commands = catalog.Commands.Select(c =>

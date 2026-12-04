@@ -102,12 +102,6 @@ public static class CommandArgsEmitter
 
         m.AppendLine("var ct = context.CancellationToken;");
 
-        // Step 1: 解析 -- 分隔符
-        m.AppendLine("var escapeIndex = context.Arguments.AsSpan().IndexOf(\"--\");");
-        m.AppendLine("ReadOnlyMemory<string> commandArgsMemory = (escapeIndex == -1)");
-        m.AppendLine("    ? context.Arguments.AsMemory(context.CommandDepth)");
-        m.AppendLine("    : context.Arguments.AsMemory(context.CommandDepth, escapeIndex - context.CommandDepth);");
-
         // Step 2: 变量声明（用于解析过程中的临时变量）
         for (int i = 0; i < nonExcludedParams.Count; i++)
         {
@@ -143,7 +137,9 @@ public static class CommandArgsEmitter
         if (nonExcludedParams.Count > 0)
         {
             m.AppendLine();
-            m.AppendLine("var commandArgs = commandArgsMemory.Span;");
+            m.AppendLine("var commandArgs = context.Arguments.AsSpan(context.CommandDepth);");
+            m.AppendLine("var escapeIndex = commandArgs.IndexOf(\"--\");");
+            m.AppendLine("if (escapeIndex >= 0) commandArgs = commandArgs[..escapeIndex];");
 
             if (positionalParams.Count > 0)
             {

@@ -40,10 +40,11 @@ public sealed class PluginCommandTree
         root.Summary = host.Description;
         Version = host.Version;
         globals = (HostGlobalOption[])host.GlobalOptions.Clone();
+        var options = new Dictionary<string, HostGlobalOption>(StringComparer.OrdinalIgnoreCase);
         foreach (var option in globals)
         {
-            strippedSegments.Add(option.Name);
-            if (option.ShortName is { } alias) strippedSegments.Add(alias);
+            RegisterGlobal(option.Name, option);
+            if (option.ShortName is { } alias) RegisterGlobal(alias, option);
         }
         foreach (var group in host.Groups)
             AddGroup(group, $"Host: {string.Join(' ', group.Path)}");
@@ -51,13 +52,6 @@ public sealed class PluginCommandTree
             AddCommand(local.Command, $"Host: {local.MethodName}").Execute = local.Execute;
 
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
-        var options = new Dictionary<string, HostGlobalOption>(StringComparer.OrdinalIgnoreCase);
-        foreach (var option in globals)
-        {
-            options.TryAdd(option.Name, option);
-            if (option.ShortName is { } alias) options.TryAdd(alias, option);
-        }
-
         foreach (var plugin in registrations.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal)
                      .ThenBy(p => p.ManifestPath, StringComparer.Ordinal))
         {
@@ -75,6 +69,18 @@ public sealed class PluginCommandTree
                     if (parameter.ShortName is { } alias) CheckOption(alias, source, options);
                 }
             }
+        }
+
+        void RegisterGlobal(string spelling, HostGlobalOption option)
+        {
+            if (IsHelp(spelling) || spelling is "--version" or "--output")
+            {
+                var property = option.PropertyName is null ? "" : $" ({option.PropertyName})";
+                throw new PluginConfigurationException(
+                    $"Framework option '{spelling}' conflicts with host global option '{option.Name}'{property}.");
+            }
+            strippedSegments.Add(spelling);
+            options.TryAdd(spelling, option);
         }
     }
 
@@ -172,7 +178,10 @@ public sealed class PluginCommandTree
 
         validateRequired?.Invoke();
         if (route.Kind == CommandRouteKind.Plugin)
-            return ExecutePlugin(route, args, context.OutputFormat, token);
+        {
+            // The native ABI is synchronous. Let it observe cancellation and return its exit code.
+            return await Task.Run(() => ExecutePlugin(route, args, context.OutputFormat, token));
+        }
 
         context.CommandName = string.Join(' ', route.Node.Path);
         context.Arguments = args;
