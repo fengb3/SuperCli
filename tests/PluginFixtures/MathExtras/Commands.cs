@@ -1,4 +1,5 @@
 using System.Globalization;
+using SuperCli;
 using SuperCli.Attributes;
 using SuperCli.Exceptions;
 
@@ -6,7 +7,7 @@ namespace MathExtras;
 
 /// <summary>Extra arithmetic commands</summary>
 [Command("calc")]
-internal partial class MathCommands
+internal partial class MathCommands(IOutputFormatter formatter)
 {
     /// <summary>计算平均值</summary>
     /// <param name="x">First value</param>
@@ -22,7 +23,12 @@ internal partial class MathCommands
         Console.WriteLine("ready");
         if (signal == null)
         {
-            await Task.Delay(Timeout.Infinite, token);
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Console.WriteLine("cancelled");
+                throw;
+            }
             return;
         }
         File.WriteAllText(signal + ".ready", "");
@@ -32,4 +38,30 @@ internal partial class MathCommands
 
     [Command("exit")]
     public void Exit(int code) => throw new CommandExitException(code, "Requested exit");
+
+    [Command("echo"), CommandFilter<EchoFilter>]
+    public async Task Echo([Argument] string text)
+    {
+        await Task.Yield();
+        Console.WriteLine($"[{text}]");
+    }
+
+    [Command("report")]
+    public void Report(int value) => Console.WriteLine(formatter.Serialize(new MathReport { Value = value }));
+}
+
+[Output]
+public class MathReport
+{
+    public int Value { get; set; }
+}
+
+public class EchoFilter : ICommandFilter
+{
+    public async Task HandleAsync(CommandExecuteContext context, Func<CommandExecuteContext, Task> next)
+    {
+        Console.WriteLine("before");
+        await next(context);
+        Console.WriteLine("after");
+    }
 }
