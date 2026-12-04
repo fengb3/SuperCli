@@ -34,14 +34,20 @@ public class PluginInvocationTests
         {
             public static unsafe class Bridge
             {
-                public static int Invoke(byte[] request, int count, Func<int> cancelled)
+                public static int Invoke(byte[] request, int count, Func<int> cancelled, bool managed)
                 {
                     var handle = GCHandle.Alloc(cancelled);
                     try
                     {
                         delegate* unmanaged[Cdecl]<byte*, int, delegate* unmanaged[Cdecl]<void*, int>, void*, int> execute = &PluginExports.Execute;
                         fixed (byte* bytes = request)
+                        {
+                            if (managed)
+                                return SuperCli.Plugins.PluginInvocation.Execute(bytes, count, &IsCancelled,
+                                    (void*)GCHandle.ToIntPtr(handle), PluginCatalog.Id, PluginCatalog.CatalogId,
+                                    PluginServices.Create, PluginCatalog.ResolveCommand);
                             return execute(bytes, count, &IsCancelled, (void*)GCHandle.ToIntPtr(handle));
+                        }
                     }
                     finally { handle.Free(); }
                 }
@@ -60,6 +66,14 @@ public class PluginInvocationTests
                 }
             }
             [Output] public record Result(string Value);
+            public class BrokenExit() : CommandExitException(23)
+            {
+                public override string Message => throw new InvalidOperationException("诊断失败");
+            }
+            public class BrokenParse() : ArgumentParseException("error")
+            {
+                public override string Message => throw new InvalidOperationException("诊断失败");
+            }
             public class Outer : ICommandFilter
             {
                 public async Task HandleAsync(CommandExecuteContext c, Func<CommandExecuteContext,Task> next)
@@ -94,6 +108,8 @@ public class PluginInvocationTests
                 [Command("wait")] public async Task Wait(CancellationToken token) => await Task.Delay(TimeSpan.FromSeconds(10), token);
                 [Command("uncancelled")] public void Uncancelled() => throw new OperationCanceledException("business cancellation");
                 [Command("bad-disposal")] public void BadDisposal() => local.FailDisposal = true;
+                [Command("broken-exit")] public void BrokenExitMessage() => throw new BrokenExit();
+                [Command("broken-parse")] public void BrokenParseMessage() => throw new BrokenParse();
                 public static Action? WaitForPoll;
                 [Command("finish")] public void Finish() => WaitForPoll!();
             }
@@ -108,10 +124,11 @@ public class PluginInvocationTests
         JsonSerializer.SerializeToUtf8Bytes(new { catalogId = id ?? Fingerprint, path = new[] { "calc", command },
             args = args ?? ["calc", command], outputFormat = format });
 
-    private static (int Code, string Output, string Error) Invoke(byte[] request, Func<int>? poll = null, int? count = null)
+    private static (int Code, string Output, string Error) Invoke(byte[] request, Func<int>? poll = null,
+        int? count = null, bool managed = false)
     {
         var call = Plugin.GetType("Sample.Bridge", true)!.GetMethod("Invoke")!
-            .CreateDelegate<Func<byte[], int, Func<int>, int>>();
+            .CreateDelegate<Func<byte[], int, Func<int>, bool, int>>();
         var previousOut = Console.Out;
         var previousError = Console.Error;
         using var output = new StringWriter();
@@ -120,7 +137,7 @@ public class PluginInvocationTests
         {
             Console.SetOut(output);
             Console.SetError(error);
-            var code = call(request, count ?? request.Length, poll ?? (() => 0));
+            var code = call(request, count ?? request.Length, poll ?? (() => 0), managed);
             return (code, output.ToString().ReplaceLineEndings("\n"), error.ToString().TrimEnd());
         }
         finally { Console.SetOut(previousOut); Console.SetError(previousError); }
@@ -198,6 +215,22 @@ public class PluginInvocationTests
     }
 
     [Theory]
+    [InlineData("broken-exit")]
+    [InlineData("broken-parse")]
+    public void BrokenExceptionMessageStaysInsideTheBoundary(string command)
+    {
+        var request = Request(command);
+        // Probe the same managed boundary first so a regression fails this test before
+        // calling into the unmanaged export, where an escaping exception is fatal.
+        var probe = Invoke(request, managed: true);
+        Assert.Equal(1, probe.Code);
+        Assert.Contains("MathExtras", probe.Error);
+        Assert.Contains($"calc {command}", probe.Error);
+        Assert.DoesNotContain("诊断失败", probe.Error);
+        Assert.Equal(probe, Invoke(request));
+    }
+
+    [Theory]
     [InlineData("bad")]
     [InlineData(null)]
     public void BindingReportsInvalidOrMissingOptionValues(string? value)
@@ -207,6 +240,32 @@ public class PluginInvocationTests
         Assert.Equal(1, result.Code);
         Assert.Contains("argument '--x'", result.Error);
         Assert.DoesNotContain("ran", result.Output);
+    }
+
+    [Fact]
+    public void CancellationRaisedAfterInitialPollIsObservedWhenCommandThrows()
+    {
+        var field = Plugin.GetType("Sample.Commands", true)!.GetField("WaitForPoll")!;
+        int checksBefore = 0, checksAfter = 0, requested = 0;
+        field.SetValue(null, (Action)(() =>
+        {
+            Volatile.Write(ref requested, 1);
+            throw new OperationCanceledException();
+        }));
+        try
+        {
+            var result = Invoke(Request("finish"), () =>
+            {
+                if (Volatile.Read(ref requested) == 1) { Interlocked.Increment(ref checksAfter); return 1; }
+                Interlocked.Increment(ref checksBefore);
+                return 0;
+            });
+            Assert.True(checksBefore >= 1);
+            Assert.Equal(130, result.Code);
+            Assert.True(checksAfter >= 1);
+            Assert.Equal("", result.Error);
+        }
+        finally { field.SetValue(null, null); }
     }
 
     [Fact]
@@ -222,21 +281,34 @@ public class PluginInvocationTests
         Assert.Equal(23, Invoke(Request("exit")).Code);
     }
 
-    [Fact]
-    public async Task UnmanagedReturnWaitsForActiveCallbackToFinish()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnmanagedReturnWaitsForActiveCallbackToFinish(bool cancelAtEnd)
     {
         using var polling = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var finished = new ManualResetEventSlim();
-        int calls = 0;
+        int calls = 0, active = 0, overlap = 0;
         var field = Plugin.GetType("Sample.Commands", true)!.GetField("WaitForPoll")!;
-        field.SetValue(null, (Action)(() => { if (polling.Wait(TimeSpan.FromSeconds(5))) finished.Set(); }));
+        field.SetValue(null, (Action)(() =>
+        {
+            if (!polling.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            finished.Set();
+            if (cancelAtEnd) throw new OperationCanceledException();
+        }));
         try
         {
             var task = Task.Run(() => Invoke(Request("finish"), () =>
             {
-                if (Interlocked.Increment(ref calls) > 1) { polling.Set(); release.Wait(TimeSpan.FromSeconds(10)); }
-                return 0;
+                if (Interlocked.Increment(ref active) > 1) Interlocked.Exchange(ref overlap, 1);
+                try
+                {
+                    int call = Interlocked.Increment(ref calls);
+                    if (call == 2) { polling.Set(); release.Wait(TimeSpan.FromSeconds(10)); }
+                    return call > 2 && cancelAtEnd ? 1 : 0;
+                }
+                finally { Interlocked.Decrement(ref active); }
             }));
             try
             {
@@ -245,7 +317,8 @@ public class PluginInvocationTests
                 Assert.False(task.IsCompleted);
             }
             finally { release.Set(); await task.WaitAsync(TimeSpan.FromSeconds(5)); }
-            Assert.Equal(0, (await task).Code);
+            Assert.Equal(cancelAtEnd ? 130 : 0, (await task).Code);
+            Assert.Equal(0, Volatile.Read(ref overlap));
             var afterReturn = Volatile.Read(ref calls);
             await Task.Delay(100);
             Assert.Equal(afterReturn, Volatile.Read(ref calls));

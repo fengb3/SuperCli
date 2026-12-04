@@ -27,23 +27,37 @@ public static class PluginInvocation
             return Task.Run(() => RunAsync(request, commandName, command, getProvider,
                 () => isCancelled(invocation) != 0)).GetAwaiter().GetResult();
         }
-        catch (CommandExitException ex)
+        catch (Exception ex)
         {
-            if (ex.Message.Length != 0) WriteError(ex.Message);
-            return ex.ExitCode;
+            try { return ReportFailure(ex, id, commandName); }
+            catch (Exception)
+            {
+                // Even reading a business exception's virtual Message can run plugin code.
+                // Keep this last resort independent of both exceptions.
+                try { Console.Error.WriteLine("Plugin '{0}' could not report its error for command '{1}'.", id, commandName ?? "(unknown)"); }
+                catch (Exception) { }
+                return 1;
+            }
         }
-        catch (ArgumentParseException ex)
+    }
+
+    private static int ReportFailure(Exception ex, string id, string? commandName)
+    {
+        if (ex is CommandExitException exit)
+        {
+            var message = exit.Message;
+            if (message.Length != 0) WriteError(message);
+            return exit.ExitCode;
+        }
+        if (ex is ArgumentParseException)
         {
             WriteError(ex.Message);
             return 1;
         }
-        catch (Exception ex)
-        {
-            var location = commandName == null ? "" : $" command '{commandName}'";
-            var reason = ex is PluginRequestException ? ex.Message : $"Unexpected {ex.GetType().Name}.";
-            WriteError($"Plugin '{id}'{location} failed: {reason}");
-            return 1;
-        }
+        var location = commandName == null ? "" : $" command '{commandName}'";
+        var reason = ex is PluginRequestException ? ex.Message : $"Unexpected {ex.GetType().Name}.";
+        WriteError($"Plugin '{id}'{location} failed: {reason}");
+        return 1;
     }
 
     private static async Task<int> RunAsync(PluginRequest request, string commandName,
@@ -56,24 +70,30 @@ public static class PluginInvocation
         var polling = PollAsync(isCancelled, cancellation, stopPolling.Token);
         try
         {
-            await using var scope = getProvider().CreateAsyncScope();
-            var context = scope.ServiceProvider.GetRequiredService<CommandExecuteContext>();
-            context.Arguments = request.Args;
-            context.CommandName = commandName;
-            context.CommandDepth = request.Path.Length;
-            context.OutputFormat = request.OutputFormat;
-            context.CancellationToken = cancellation.Token;
-            return await command(scope.ServiceProvider, context).ConfigureAwait(false);
+            try
+            {
+                await using var scope = getProvider().CreateAsyncScope();
+                var context = scope.ServiceProvider.GetRequiredService<CommandExecuteContext>();
+                context.Arguments = request.Args;
+                context.CommandName = commandName;
+                context.CommandDepth = request.Path.Length;
+                context.OutputFormat = request.OutputFormat;
+                context.CancellationToken = cancellation.Token;
+                return await command(scope.ServiceProvider, context).ConfigureAwait(false);
+            }
+            finally
+            {
+                stopPolling.Cancel();
+                // The host frees its invocation and buffer as soon as Execute returns.
+                await polling.ConfigureAwait(false);
+            }
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            return 130;
-        }
-        finally
-        {
-            stopPolling.Cancel();
-            // The host frees its invocation and buffer as soon as Execute returns.
-            await polling.ConfigureAwait(false);
+            // The host may have cancelled between the last poll and the exception.
+            // Recheck only after joining the poller to avoid concurrent host callbacks.
+            if (cancellation.IsCancellationRequested || isCancelled()) return 130;
+            throw;
         }
     }
 
