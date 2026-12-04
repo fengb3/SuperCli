@@ -1,5 +1,8 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using Microsoft.CodeAnalysis.CSharp;
 using Fengb3.EasyCodeBuilder.Csharp;
 using Fengb3.EasyCodeBuilder.Csharp.OptionConfigurations;
 
@@ -164,7 +167,7 @@ public static class CommandDispatchEmitter
             i.Condition = "args[0] == \"--version\"";
             if (!string.IsNullOrEmpty(version))
             {
-                i.AppendLine($"Console.WriteLine(\"{version}\");");
+                i.AppendLine($"Console.WriteLine({SymbolDisplay.FormatLiteral(version, true)});");
             }
             i.AppendLine("return 0;");
         });
@@ -179,7 +182,7 @@ public static class CommandDispatchEmitter
                 var methodName = ToMethodName(child.Key);
                 s.Case(c =>
                 {
-                    c.Value = $"\"{child.Key}\"";
+                    c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
                     c.AppendLine($"return await Dispatch_{methodName}(sp, args, ct);");
                 });
             }
@@ -202,7 +205,7 @@ public static class CommandDispatchEmitter
         {
             if (child.Value.SanitizedMethodId is null)
             {
-                EmitDispatchMethodsRecursive(cls, child.Value, $"{pathLabel}_{child.Key}");
+                EmitDispatchMethodsRecursive(cls, child.Value, $"{pathLabel} {child.Key}");
             }
         }
     }
@@ -255,18 +258,18 @@ public static class CommandDispatchEmitter
                     // 叶子节点：检查 help flag，然后执行命令
                     var leaf = child.Value;
                     var sanitizedId = leaf.SanitizedMethodId!;
-                    var leafHelpField = $"CommandHelp.Help_Text_{ToMethodName($"{pathLabel}_{child.Key}")}";
+                    var leafHelpField = $"CommandHelp.Help_Text_{ToMethodName($"{pathLabel} {child.Key}")}";
                     var checkIndex = argIndex + 1;
                     s.Case(c =>
                     {
-                        c.Value = $"\"{child.Key}\"";
+                        c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
                         c.AppendLine($"if (HasHelpFlag(args, {checkIndex}))");
                         c.AppendLine("{");
                         c.AppendLine($"    Console.WriteLine({leafHelpField});");
                         c.AppendLine("    return 0;");
                         c.AppendLine("}");
                         c.AppendLine("var context = sp.GetRequiredService<CommandExecuteContext>();");
-                        c.AppendLine($"context.CommandName = \"{leaf.FullCommandName}\";");
+                        c.AppendLine($"context.CommandName = {SymbolDisplay.FormatLiteral(leaf.FullCommandName, true)};");
                         c.AppendLine("context.Arguments = args;");
                         c.AppendLine($"context.CommandDepth = {leaf.Depth + 1};");
                         c.AppendLine("context.CancellationToken = ct;");
@@ -276,10 +279,10 @@ public static class CommandDispatchEmitter
                 else
                 {
                     // 分支节点：调用下一层 Dispatch_ 方法
-                    var childMethodName = ToMethodName($"{pathLabel}_{child.Key}");
+                    var childMethodName = ToMethodName($"{pathLabel} {child.Key}");
                     s.Case(c =>
                     {
-                        c.Value = $"\"{child.Key}\"";
+                        c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
                         c.AppendLine($"return await Dispatch_{childMethodName}(sp, args, ct);");
                     });
                 }
@@ -293,7 +296,16 @@ public static class CommandDispatchEmitter
     /// <summary>
     /// 将命令段路径转换为合法的 C# 方法名（用下划线连接）。
     /// </summary>
-    private static string ToMethodName(string path) => path.Replace('-', '_').Replace(' ', '_');
+    internal static string ToMethodName(string path)
+    {
+        var name = new StringBuilder();
+        foreach (var ch in path)
+        {
+            if (char.IsLetterOrDigit(ch)) name.Append(ch);
+            else name.Append('_').Append(((int)ch).ToString("X4", CultureInfo.InvariantCulture));
+        }
+        return name.ToString();
+    }
 
     /// <summary>
     /// 生成 HasHelpFlag 辅助方法，检查 args 中是否包含 help flag。

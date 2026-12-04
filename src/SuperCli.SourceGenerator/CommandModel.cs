@@ -12,6 +12,8 @@ namespace SuperCli.SourceGenerator;
 /// </summary>
 public sealed class ParameterModel
 {
+    public Location? Location { get; set; }
+    public string DisplayType { get; set; } = "";
     /// <summary>
     /// 参数的原始名称（与 C# 方法参数名一致，PascalCase 形式）。
     /// <para>例如方法签名 <c>void Add(int X, int Y)</c> 中，此值为 <c>"X"</c>。</para>
@@ -116,6 +118,7 @@ public sealed class ParameterModel
 /// </summary>
 public sealed class CommandMethodModel
 {
+    public string Signature { get; set; } = "";
     /// <summary>
     /// 命令的唯一标识符，格式为 <c>{命名空间}_{类全称}_{方法名}_{重载索引}</c>。
     /// <para>
@@ -215,6 +218,7 @@ public sealed class CommandMethodModel
 /// </summary>
 public sealed class CommandClassModel
 {
+    public List<(string Path, string Summary)> AncestorGroups { get; } = [];
     /// <summary>
     /// 类级别的命令名称，来自类上的 <c>[Command("name")]</c> 特性。
     /// <para>

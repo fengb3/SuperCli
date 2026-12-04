@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -60,6 +61,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         var allOutputTypes = outputTypes.Collect();
 
+        var pluginSettings = context.AnalyzerConfigOptionsProvider.Combine(
+            context.CompilationProvider.Select((compilation, _) => compilation.AssemblyName))
+            .Select((pair, _) =>
+            {
+                pair.Left.GlobalOptions.TryGetValue("build_property.SuperCliPluginMode", out var mode);
+                pair.Left.GlobalOptions.TryGetValue("build_property.SuperCliPluginId", out var id);
+                return (Enabled: string.Equals(mode, "true", System.StringComparison.OrdinalIgnoreCase),
+                    Id: string.IsNullOrWhiteSpace(id) ? pair.Right ?? "" : id!);
+            });
+
         // Read $(Version) from MSBuild properties
         var versionProvider = context.AnalyzerConfigOptionsProvider
             .Select((options, _) =>
@@ -88,17 +99,25 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 return "";
             });
 
-        // decrepated
-        // context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
-        // {
-        //     if (models.IsDefaultOrEmpty) return;
-        //
-        //     var runnerSource = CommandEmitter.EmitCommandRunner(models);
-        //     spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(runnerSource, Encoding.UTF8));
-        //
-        //     var builderSource = CommandEmitter.EmitBuilderOverride(models);
-        //     spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
-        // });
+        var catalogInput = allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider).Combine(rootDescriptionProvider);
+        context.RegisterSourceOutput(catalogInput.Combine(pluginSettings), (spc, input) =>
+        {
+            var (((classes, globals), version), description) = input.Left;
+            var models = classes.OfType<CommandClassModel>().GroupBy(c => c.ContainingType).Select(g => g.First());
+            var source = input.Right.Enabled
+                ? CommandCatalogEmitter.EmitPlugin(models, input.Right.Id, spc)
+                : CommandCatalogEmitter.EmitHost(models, globals.FirstOrDefault(), description, version);
+            spc.AddSource("CommandCatalog.g.cs", SourceText.From(source, Encoding.UTF8));
+        });
+
+        var globalDeclarations = context.SyntaxProvider.ForAttributeWithMetadataName(GlobalOptionsAttributeFullName,
+            static (node, _) => node is ClassDeclarationSyntax,
+            static (ctx, _) => ((ClassDeclarationSyntax)ctx.TargetNode).Identifier.GetLocation());
+        context.RegisterSourceOutput(globalDeclarations.Combine(pluginSettings), (spc, input) =>
+        {
+            if (input.Right.Enabled)
+                spc.ReportDiagnostic(Diagnostic.Create(CommandCatalogEmitter.PluginGlobals, input.Left));
+        });
 
         // 为所有命令类生成统一的扩展方法，放入单一静态类
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
@@ -212,7 +231,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         // 为所有命令生成帮助文本方法
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider).Combine(rootDescriptionProvider),
+            catalogInput,
             (spc, combined) =>
         {
             var rootDescription = combined.Right;
@@ -353,7 +372,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         if (classCommandName is null)
             return null;
 
-        var classDocLines = CollectDocCommentLines(classDecl);
+        var classDocLines = CollectDocCommentLines(GetCommandDeclaration(typeSymbol)!);
         var model = new CommandClassModel
         {
             ClassCommandName = classCommandName,
@@ -364,6 +383,15 @@ public sealed class CommandGenerator : IIncrementalGenerator
             Example = ExtractXmlElement(classDocLines, "example"),
             Location = classDecl.Identifier.GetLocation()
         };
+
+        for (var parent = typeSymbol.ContainingType; parent != null; parent = parent.ContainingType)
+        {
+            var name = GetCommandName(parent, FullyQualifiedFormat);
+            if (name == null) continue;
+            var declaration = GetCommandDeclaration(parent);
+            model.AncestorGroups.Add((BuildFullCommandPath(parent, name, FullyQualifiedFormat),
+                declaration == null ? "" : ExtractSummaryFromSyntax(declaration)));
+        }
 
         // 收集类级 [CommandFilter] 的泛型参数
         CollectFilterTypes(typeSymbol.GetAttributes(), model.ClassFilters, FullyQualifiedFormat);
@@ -415,6 +443,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 Id = $"{model.ContainingType}_{method.Name}_{overloadIndex}",
                 CommandName = methodCommandName,
                 MethodName = method.Name,
+                Signature = method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
                 ContainingType = model.ContainingType,
                 Summary = "",
                 Location = method.Locations.FirstOrDefault(),
@@ -427,7 +456,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             {
                 var docLines = CollectDocCommentLines(methodDecl);
                 methodModel.Summary = ExtractXmlElement(docLines, "summary");
-                methodModel.Example = ExtractXmlElement(docLines, "example");
+                methodModel.Example = ExtractXmlElement(docLines, "example", "\n");
             }
 
             // 提取参数描述
@@ -464,12 +493,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 var isFlag = specialType == SpecialType.System_Boolean;
                 var isRequired = !param.HasExplicitDefaultValue;
                 var defaultValueExpr = param.HasExplicitDefaultValue
-                    ? FormatDefaultValue(param.ExplicitDefaultValue, paramType)
+                    ? FormatDefaultValue(param.ExplicitDefaultValue)
                     : null;
 
                 methodModel.Parameters.Add(new ParameterModel
                 {
                     Name = param.Name,
+                    Location = param.Locations.FirstOrDefault(),
+                    DisplayType = paramType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
                     KebabName = kebabName,
                     FullyQualifiedType = paramType.ToDisplayString(isExcluded ? FullyQualifiedFormat : ArgumentTypeFormat),
                     SpecialType = specialType,
@@ -534,6 +565,10 @@ public sealed class CommandGenerator : IIncrementalGenerator
         return null;
     }
 
+    private static ClassDeclarationSyntax? GetCommandDeclaration(INamedTypeSymbol type) =>
+        type.GetAttributes().First(attr => attr.AttributeClass?.ToDisplayString(FullyQualifiedFormat) == CommandAttributeFullName)
+            .ApplicationSyntaxReference?.GetSyntax().FirstAncestorOrSelf<ClassDeclarationSyntax>();
+
     private static bool IsExcludedType(ITypeSymbol type, SymbolDisplayFormat format)
     {
         var fullName = type.ToDisplayString(format);
@@ -560,26 +595,39 @@ public sealed class CommandGenerator : IIncrementalGenerator
             if (i > 0 && char.IsUpper(c))
             {
                 sb.Append('-');
-                sb.Append(char.ToLower(c));
+                sb.Append(char.ToLowerInvariant(c));
             }
             else
             {
-                sb.Append(char.ToLower(c));
+                sb.Append(char.ToLowerInvariant(c));
             }
         }
 
         return sb.ToString();
     }
 
-    private static string? FormatDefaultValue(object? value, ITypeSymbol type)
+    private static string? FormatDefaultValue(object? value)
     {
         if (value is null) return "null";
         if (value is bool b) return b ? "true" : "false";
-        if (value is string s) return $"\"{s}\"";
-        if (value is char c) return $"'{c}'";
-        if (value.GetType().IsEnum)
-            return $"{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{value}";
-        return value.ToString();
+        if (value is string s) return SymbolDisplay.FormatLiteral(s, true);
+        if (value is char c) return SymbolDisplay.FormatLiteral(c, true);
+        if (value is float f)
+        {
+            if (float.IsNaN(f)) return "float.NaN";
+            if (float.IsPositiveInfinity(f)) return "float.PositiveInfinity";
+            if (float.IsNegativeInfinity(f)) return "float.NegativeInfinity";
+            return f.ToString("R", CultureInfo.InvariantCulture) + "F";
+        }
+        if (value is decimal d) return d.ToString(CultureInfo.InvariantCulture) + "M";
+        if (value is double number)
+        {
+            if (double.IsNaN(number)) return "double.NaN";
+            if (double.IsPositiveInfinity(number)) return "double.PositiveInfinity";
+            if (double.IsNegativeInfinity(number)) return "double.NegativeInfinity";
+            return number.ToString("R", CultureInfo.InvariantCulture);
+        }
+        return System.Convert.ToString(value, CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -709,7 +757,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
     /// <summary>
     /// 从已收集的文档注释行中提取指定 XML 元素的文本内容。
     /// </summary>
-    private static string ExtractXmlElement(List<string> lines, string tagName)
+    private static string ExtractXmlElement(List<string> lines, string tagName, string separator = " ")
     {
         var openTag = $"<{tagName}>";
         var closeTag = $"</{tagName}>";
@@ -753,7 +801,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             }
         }
 
-        return string.Join(" ", contentLines);
+        return string.Join(separator, contentLines);
     }
 
     /// <summary>

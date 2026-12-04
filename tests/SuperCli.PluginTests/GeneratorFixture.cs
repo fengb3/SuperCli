@@ -1,0 +1,54 @@
+using System.Collections.Immutable;
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using SuperCli.SourceGenerator;
+
+namespace SuperCli.PluginTests;
+
+internal sealed class GeneratorFixture
+{
+    private static readonly MetadataReference[] References =
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+        .Select(path => MetadataReference.CreateFromFile(path)).ToArray();
+
+    public Compilation Compilation { get; }
+    public ImmutableArray<Diagnostic> Diagnostics { get; }
+
+    public GeneratorFixture(string[] sources, bool plugin = false, string? id = null)
+    {
+        var options = new Dictionary<string, string> { ["build_property.Version"] = "2.3" };
+        if (plugin) options["build_property.SuperCliPluginMode"] = "true";
+        if (id != null) options["build_property.SuperCliPluginId"] = id;
+        var trees = sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, path: $"Commands{i}.cs"));
+        var input = CSharpCompilation.Create("MathExtras", trees, References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new CommandGenerator().AsSourceGenerator()],
+            optionsProvider: new OptionsProvider(options));
+        driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+        Compilation = output;
+        Diagnostics = diagnostics;
+    }
+
+    public Assembly Emit()
+    {
+        using var stream = new MemoryStream();
+        var result = Compilation.Emit(stream);
+        var errors = Diagnostics.Concat(result.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("", string.Join(Environment.NewLine, errors));
+        return Assembly.Load(stream.ToArray());
+    }
+
+    private sealed class OptionsProvider(Dictionary<string, string> values) : AnalyzerConfigOptionsProvider
+    {
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(values);
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
+    }
+
+    private sealed class Options(Dictionary<string, string> values) : AnalyzerConfigOptions
+    {
+        public override bool TryGetValue(string key, out string value) => values.TryGetValue(key, out value!);
+    }
+}

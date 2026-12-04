@@ -114,8 +114,7 @@ public static class CommandArgsEmitter
             var param = nonExcludedParams[i];
             if (param.DefaultValueExpr != null)
             {
-                var localType = param.DefaultValueExpr == "null" ? param.FullyQualifiedType : "var";
-                m.AppendLine($"{localType} arg{i} = {param.DefaultValueExpr};");
+                m.AppendLine($"{param.FullyQualifiedType} arg{i} = {param.DefaultValueExpr};");
             }
             else if (param.IsReferenceType)
             {
