@@ -8,6 +8,7 @@
   <Project Path="src/EasyDependencyInjection/EasyDependencyInjection.csproj" />
   <Folder Name="/tests/">
     <Project Path="tests/SuperCli.IntegrationTests/SuperCli.IntegrationTests.csproj" />
+    <Project Path="tests/SuperCli.PluginTests/SuperCli.PluginTests.csproj" />
   </Folder>
   <Project Path="src/EasyDependencyInjection.SourceGenerator/EasyDependencyInjection.SourceGenerator.csproj" />
   <Project Path="src/SuperCli.SourceGenerator/SuperCli.SourceGenerator.csproj" />
