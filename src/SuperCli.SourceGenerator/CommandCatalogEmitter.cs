@@ -175,6 +175,8 @@ internal static class CommandCatalogEmitter
         source.AppendLine($"    public const string Id = {Literal(id)};");
         source.AppendLine($"    public const string CatalogId = {Literal(catalog.CatalogId)};");
         source.AppendLine("    public static global::System.Threading.Tasks.Task<int> InvokeAsync(string[] path, global::System.IServiceProvider sp, CommandExecuteContext context)");
+        source.AppendLine("        => (ResolveCommand(path) ?? throw new global::System.ArgumentException($\"Unknown plugin command '{string.Join(\" \", path)}'.\"))(sp, context);");
+        source.AppendLine("    internal static global::System.Func<global::System.IServiceProvider, CommandExecuteContext, global::System.Threading.Tasks.Task<int>>? ResolveCommand(string[] path)");
         source.AppendLine("        => path switch").AppendLine("        {");
         // Keep every declaration in the manifest for Build() conflict diagnostics, but generate
         // one switch arm per path. The host rejects ambiguous catalogs before dispatch.
@@ -190,9 +192,9 @@ internal static class CommandCatalogEmitter
                     context.ReportDiagnostic(Diagnostic.Create(ReservedOption, parameter.Location, string.Join(" ", command.Path), parameter.Name));
             }
             if (emittedPaths.Add(command.Path))
-                source.AppendLine($"            {PathExpression(command.Path)} => {command.Pipeline}(sp, context),");
+                source.AppendLine($"            {PathExpression(command.Path)} => {command.Pipeline},");
         }
-        source.AppendLine("            _ => throw new global::System.ArgumentException($\"Unknown plugin command '{string.Join(\" \", path)}'.\")");
+        source.AppendLine("            _ => null");
         return source.AppendLine("        };").AppendLine("}").ToString();
     }
 }

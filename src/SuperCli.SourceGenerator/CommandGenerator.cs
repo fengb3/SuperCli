@@ -266,13 +266,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         // 为所有命令生成 CliApplication 和 DI 注册
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(allGlobalOptionsClasses),
-            (spc, pair) =>
+            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(pluginSettings),
+            (spc, input) =>
         {
+            var pair = input.Left;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
 
-            if (models.IsDefaultOrEmpty) return;
+            if (models.IsDefaultOrEmpty && !input.Right.Enabled) return;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -283,6 +284,11 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
+                if (input.Right.Enabled)
+                {
+                    spc.AddSource("PluginExports.g.cs", SourceText.From(PluginExportEmitter.Emit(deduplicated), Encoding.UTF8));
+                    return;
+                }
                 var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated, globalOpts);
                 spc.AddSource("CliApplication.g.cs", SourceText.From(source, Encoding.UTF8));
             }

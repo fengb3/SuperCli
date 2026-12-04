@@ -23,7 +23,7 @@ internal sealed class GeneratorFixture
         if (id != null) options["build_property.SuperCliPluginId"] = id;
         var trees = sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, path: $"Commands{i}.cs"));
         var input = CSharpCompilation.Create("MathExtras", trees, References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: plugin));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new CommandGenerator().AsSourceGenerator()],
             optionsProvider: new OptionsProvider(options));
         driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);

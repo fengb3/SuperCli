@@ -175,7 +175,7 @@ public static class CommandArgsEmitter
                                 sw.Case(c =>
                                 {
                                     c.Value = $"{j}";
-                                    var parseExpr = GetParseExpression(param.SpecialType, "name");
+                                    var parseExpr = GetParseExpression(param, "name");
                                     c.AppendLine($"arg{argIdx} = {parseExpr};");
                                     if (param.IsRequired)
                                         c.AppendLine($"arg{argIdx}Parsed = true;");
@@ -252,7 +252,7 @@ public static class CommandArgsEmitter
             }
             else
             {
-                var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
+                var parseExpr = GetParseExpression(param, "commandArgs[i]");
                 c.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
                 c.AppendLine($"else arg{argIndex} = {parseExpr};");
             }
@@ -283,7 +283,7 @@ public static class CommandArgsEmitter
                 }
                 else
                 {
-                    var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
+                    var parseExpr = GetParseExpression(param, "commandArgs[i]");
                     i.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
                     i.AppendLine($"else arg{pi} = {parseExpr};");
                 }
@@ -308,9 +308,23 @@ public static class CommandArgsEmitter
              .WithKeyword("public")
              .WithKeyword("static");
 
-            m.If(i => { i.Condition = "i + 1 >= length"; })
-             .Else(e => { e.AppendLine("i++;"); });
+            m.If(i => { i.Condition = "i + 1 >= length"; i.AppendLine("return false;"); });
+            m.AppendLine("i++;");
             m.AppendLine("return true;");
+        });
+
+        cls.Method(m =>
+        {
+            m.WithName("ParseValue<T>")
+             .WithReturnType("T")
+             .WithParameters("string name", "string value", "global::System.Func<string,T> convert")
+             .WithKeyword("public")
+             .WithKeyword("static");
+            m.AppendLine("try { return convert(value); }");
+            m.AppendLine("catch (global::System.Exception ex) when (ex is global::System.FormatException or global::System.OverflowException)");
+            m.AppendLine("{");
+            m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Failed to parse value '{value}' for argument '--{name}'.\");");
+            m.AppendLine("}");
         });
 
         cls.Method(m =>
@@ -347,25 +361,25 @@ public static class CommandArgsEmitter
         });
     }
 
-    private static string GetParseExpression(SpecialType specialType, string spanAccess)
+    private static string GetParseExpression(ParameterModel param, string value)
     {
-        return specialType switch
+        var type = param.SpecialType switch
         {
-            SpecialType.System_String => spanAccess,
-            SpecialType.System_Boolean => $"bool.Parse({spanAccess})",
-            SpecialType.System_Int32 => $"int.Parse({spanAccess})",
-            SpecialType.System_Int64 => $"long.Parse({spanAccess})",
-            SpecialType.System_Single => $"float.Parse({spanAccess})",
-            SpecialType.System_Double => $"double.Parse({spanAccess})",
-            SpecialType.System_Decimal => $"decimal.Parse({spanAccess})",
-            SpecialType.System_Byte => $"byte.Parse({spanAccess})",
-            SpecialType.System_SByte => $"sbyte.Parse({spanAccess})",
-            SpecialType.System_Int16 => $"short.Parse({spanAccess})",
-            SpecialType.System_UInt16 => $"ushort.Parse({spanAccess})",
-            SpecialType.System_UInt32 => $"uint.Parse({spanAccess})",
-            SpecialType.System_UInt64 => $"ulong.Parse({spanAccess})",
-            SpecialType.System_Char => $"char.Parse({spanAccess})",
-            _ => spanAccess
+            SpecialType.System_Boolean => "bool",
+            SpecialType.System_Int32 => "int",
+            SpecialType.System_Int64 => "long",
+            SpecialType.System_Single => "float",
+            SpecialType.System_Double => "double",
+            SpecialType.System_Decimal => "decimal",
+            SpecialType.System_Byte => "byte",
+            SpecialType.System_SByte => "sbyte",
+            SpecialType.System_Int16 => "short",
+            SpecialType.System_UInt16 => "ushort",
+            SpecialType.System_UInt32 => "uint",
+            SpecialType.System_UInt64 => "ulong",
+            SpecialType.System_Char => "char",
+            _ => null
         };
+        return type == null ? value : $"ParseArgsHelper.ParseValue<{type}>(\"{param.KebabName}\", {value}, {type}.Parse)";
     }
 }
