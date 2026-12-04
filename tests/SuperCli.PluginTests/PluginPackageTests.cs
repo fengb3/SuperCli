@@ -93,6 +93,8 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
     [InlineData(null, "Missing 'SuperCli.PluginCatalog.v1' assembly metadata")]
     [InlineData("{broken", "Invalid plugin catalog JSON")]
     [InlineData("{}", "Invalid v1 plugin catalog")]
+    [InlineData("""{"id":"safe","catalogId":"constant","schemaVersion":1,"abiVersion":1,"commands":[{}],"groups":[]}""", "'path' must be an array")]
+    [InlineData("""{"id":"safe","catalogId":"constant","schemaVersion":1,"schemaVersion":1,"abiVersion":1,"commands":[],"groups":[]}""", "Invalid plugin catalog JSON")]
     [InlineData("""{"id":"safe","catalogId":"constant","schemaVersion":1,"abiVersion":1,"commands":[],"groups":[]}""", null)]
     public void ManifestTaskReadsOnlyPeMetadata(string? json, string? expectedError)
     {
@@ -120,7 +122,7 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
                 new XAttribute("AssemblyFile", taskAssembly)),
             new XElement("Target", new XAttribute("Name", "Extract"),
                 new XElement("WritePluginManifest", new XAttribute("ManagedAssembly", managed),
-                    new XAttribute("NativeBinary", "Plugin.dll"), new XAttribute("RuntimeIdentifier", fixture.Rid),
+                    new XAttribute("NativeBinary", "Plugin.dll"), new XAttribute("RuntimeIdentifier", "test-target-rid"),
                     new XAttribute("PublishDirectory", project))))).Save(Path.Combine(project, "Extract.proj"));
         File.WriteAllBytes(Path.Combine(project, "Plugin.dll"), [1]);
         var manifest = Path.Combine(project, "Plugin.supercli.json");
@@ -131,10 +133,12 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
             result.EnsureSuccess();
             using var parsed = JsonDocument.Parse(File.ReadAllText(manifest));
             Assert.Equal("safe", parsed.RootElement.GetProperty("id").GetString());
+            Assert.Equal("test-target-rid", parsed.RootElement.GetProperty("rid").GetString());
         }
         else
         {
             Assert.NotEqual(0, result.ExitCode);
+            Assert.DoesNotContain("MSB4018", result.Stdout);
             Assert.Contains(managed, result.Stdout);
             Assert.Contains(expectedError, result.Stdout);
             Assert.Equal("previous manifest", File.ReadAllText(manifest));

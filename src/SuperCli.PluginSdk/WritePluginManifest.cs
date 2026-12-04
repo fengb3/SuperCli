@@ -1,8 +1,9 @@
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Build.Framework;
+using SuperCli.Exceptions;
+using SuperCli.Plugins;
 
 namespace SuperCli.PluginSdk;
 
@@ -26,9 +27,9 @@ public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
 
             using var stream = File.OpenRead(ManagedAssembly);
             using var pe = new PEReader(stream);
-            var catalog = ReadCatalog(pe.GetMetadataReader());
-            catalog["rid"] = RuntimeIdentifier;
-            catalog["library"] = library;
+            using var document = ReadCatalog(pe.GetMetadataReader());
+            var catalog = document.RootElement;
+            PluginManifest.ValidateCatalog(catalog, ManagedAssembly, RuntimeIdentifier, library);
 
             var manifest = Path.ChangeExtension(published, ".supercli.json");
             var temporary = manifest + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -36,7 +37,15 @@ public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
             {
                 using (var output = File.Create(temporary))
                 using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true }))
-                    catalog.WriteTo(writer);
+                {
+                    writer.WriteStartObject();
+                    foreach (var property in catalog.EnumerateObject())
+                        if (!property.NameEquals("rid") && !property.NameEquals("library"))
+                            property.WriteTo(writer);
+                    writer.WriteString("rid", RuntimeIdentifier);
+                    writer.WriteString("library", library);
+                    writer.WriteEndObject();
+                }
                 File.Move(temporary, manifest, overwrite: true);
             }
             finally
@@ -46,13 +55,15 @@ public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or
-                                      BadImageFormatException or InvalidOperationException or JsonException or InvalidDataException)
+                                      BadImageFormatException or InvalidOperationException or JsonException or InvalidDataException
+                                      or PluginConfigurationException or ArgumentException)
         {
             var reason = error switch
             {
                 InvalidDataException => error.Message,
+                PluginConfigurationException => $"Invalid v1 plugin catalog. {error.Message}",
                 JsonException => "Invalid plugin catalog JSON.",
-                InvalidOperationException => "Invalid v1 plugin catalog.",
+                ArgumentException or InvalidOperationException => "Invalid v1 plugin catalog.",
                 BadImageFormatException => "Invalid managed assembly metadata.",
                 UnauthorizedAccessException => "Access to the assembly or publish directory was denied.",
                 _ => $"Could not read the assembly or write to '{PublishDirectory}'."
@@ -62,7 +73,7 @@ public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
         }
     }
 
-    private static JsonObject ReadCatalog(MetadataReader metadata)
+    private static JsonDocument ReadCatalog(MetadataReader metadata)
     {
         string? json = null;
         foreach (var handle in metadata.GetAssemblyDefinition().GetCustomAttributes())
@@ -83,11 +94,6 @@ public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
         }
 
         if (json == null) throw new InvalidDataException($"Missing '{CatalogKey}' assembly metadata.");
-        if (JsonNode.Parse(json) is not JsonObject catalog ||
-            (int?)catalog["schemaVersion"] != 1 || (int?)catalog["abiVersion"] != 1 ||
-            string.IsNullOrWhiteSpace((string?)catalog["id"]) || string.IsNullOrWhiteSpace((string?)catalog["catalogId"]) ||
-            catalog["commands"] is not JsonArray || catalog["groups"] is not JsonArray)
-            throw new InvalidDataException("Invalid v1 plugin catalog.");
-        return catalog;
+        return JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
     }
 }

@@ -4,6 +4,11 @@ using SuperCli.Exceptions;
 
 namespace SuperCli.Plugins;
 
+public sealed record PluginGroup(string[] Path, string Summary);
+public sealed record PluginCommand(string[] Path, string Summary, string Example, PluginParameter[] Parameters);
+public sealed record PluginParameter(string Name, string Kind, string Type, bool Required, bool IsFlag,
+    string? ShortName, string? Default, string Description);
+
 internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string Id, string Rid, string Library,
     string CatalogId, PluginGroup[] Groups, PluginCommand[] Commands)
 {
@@ -29,19 +34,28 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
         }
     }
 
+    internal static void ValidateCatalog(JsonElement catalog, string source, string targetRid, string library) =>
+        new Reader(source).ReadCatalog(catalog, targetRid, library, groupsOptional: false);
+
     private sealed class Reader(string source)
     {
         internal PluginManifest ReadManifest(JsonElement value)
         {
-            var schemaVersion = ReadVersion(value, "schemaVersion");
-            var abiVersion = ReadVersion(value, "abiVersion");
-            var id = ReadRequiredString(value, "id");
             var rid = ReadRequiredString(value, "rid");
             var library = ReadRequiredString(value, "library");
-            var catalogId = ReadRequiredString(value, "catalogId");
 
             if (!string.Equals(rid, RuntimeInformation.RuntimeIdentifier, StringComparison.Ordinal))
                 throw Invalid($"RID '{rid}' does not match the current RID '{RuntimeInformation.RuntimeIdentifier}'.");
+
+            return ReadCatalog(value, rid, library, groupsOptional: true);
+        }
+
+        internal PluginManifest ReadCatalog(JsonElement value, string rid, string library, bool groupsOptional)
+        {
+            var schemaVersion = ReadVersion(value, "schemaVersion");
+            var abiVersion = ReadVersion(value, "abiVersion");
+            var id = ReadRequiredString(value, "id");
+            var catalogId = ReadRequiredString(value, "catalogId");
 
             if (library is "." or ".." || library.AsSpan().IndexOfAny('/', '\\', ':') >= 0 ||
                 library.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -50,7 +64,7 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
             }
 
             return new PluginManifest(schemaVersion, abiVersion, id, rid, library, catalogId,
-                ReadArray(value, "groups", ReadGroup, optional: true),
+                ReadArray(value, "groups", ReadGroup, optional: groupsOptional),
                 ReadArray(value, "commands", ReadCommand));
         }
 
