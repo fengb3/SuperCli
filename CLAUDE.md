@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 dotnet build SuperCli.slnx
-dotnet run --project src/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
+dotnet run --project demo/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
 dotnet test SuperCli.slnx
 ```
 

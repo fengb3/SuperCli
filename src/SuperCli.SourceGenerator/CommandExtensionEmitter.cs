@@ -62,7 +62,7 @@ public static class CommandExtensionEmitter
     /// </summary>
     private static void EmitExtensionMethod(MethodOption m, CommandMethodModel method, string containingType)
     {
-        var sanitizedId = method.Id.Replace('.', '_');
+        var sanitizedId = method.Id;
         var nonExcludedParams = method.Parameters.Where(p => !p.IsExcluded).ToList();
         var returnType = method.ReturnType;
 

@@ -4,7 +4,7 @@ public class CommandExitException : Exception
 {
     public int ExitCode { get; }
 
-    public CommandExitException(int exitCode) : base()
+    public CommandExitException(int exitCode) : base(string.Empty)
     {
         ExitCode = exitCode;
     }

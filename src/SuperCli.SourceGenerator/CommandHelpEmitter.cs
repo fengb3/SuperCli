@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
+using Microsoft.CodeAnalysis.CSharp;
 using Fengb3.EasyCodeBuilder.Csharp;
 
 namespace SuperCli.SourceGenerator;
@@ -12,7 +13,7 @@ namespace SuperCli.SourceGenerator;
 /// 构建与 <see cref="CommandDispatchEmitter"/> 相同的命令前缀树，
 /// 为每个节点（分支 + 叶子）生成一个 <c>public const string</c> 字段。
 /// 分支节点输出类摘要和子命令列表；叶子节点输出方法摘要和参数说明。
-/// 使用 raw string literal 以避免双引号转义。
+/// 使用 Roslyn 转义帮助文本中的字符。
 /// </para>
 /// </summary>
 public static class CommandHelpEmitter
@@ -102,7 +103,7 @@ public static class CommandHelpEmitter
             {
                 var fullCommandPath = $"{model.FullClassCommandPath} {method.CommandName}";
                 var segments = fullCommandPath.Split(' ');
-                var sanitizedId = method.Id.Replace('.', '_');
+                var sanitizedId = method.Id;
 
                 current = root;
                 for (int i = 0; i < segments.Length; i++)
@@ -120,7 +121,7 @@ public static class CommandHelpEmitter
                 current.MethodSummary = method.Summary;
                 current.Parameters = method.Parameters.Where(p => !p.IsExcluded).ToList();
                 current.FullCommandName = fullCommandPath;
-                current.Example = method.Example;
+                current.Example = string.Join(" ", method.Example.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0));
             }
         }
 
@@ -133,7 +134,7 @@ public static class CommandHelpEmitter
 
         foreach (var child in node.Children.Values)
         {
-            EmitHelpMethodsRecursive(cls, child, $"{pathLabel}_{child.Segment}", globalOptionsHelp);
+            EmitHelpMethodsRecursive(cls, child, $"{pathLabel} {child.Segment}", globalOptionsHelp);
         }
     }
 
@@ -206,7 +207,7 @@ public static class CommandHelpEmitter
         AppendExamplesSection(sb, examples);
 
         var helpText = sb.ToString().TrimEnd('\r', '\n');
-        var initializer = $"\"\"\"\n{helpText}\n\"\"\"";
+        var initializer = SymbolDisplay.FormatLiteral(helpText, true);
 
         cls.Field(f =>
         {
@@ -220,11 +221,10 @@ public static class CommandHelpEmitter
 
     private static void EmitHelpField(TypeOption cls, HelpNode node, string pathLabel, string? globalOptionsHelp)
     {
-        var fieldName = $"Help_Text_{ToMethodName(pathLabel)}";
+        var fieldName = $"Help_Text_{GeneratedIdentifier.Encode(pathLabel)}";
         var helpText = BuildHelpText(node, pathLabel, globalOptionsHelp);
 
-        // 使用 raw string literal，无需转义双引号
-        var initializer = $"\"\"\"\n{helpText}\n\"\"\"";
+        var initializer = SymbolDisplay.FormatLiteral(helpText, true);
 
         cls.Field(f =>
         {
@@ -248,9 +248,7 @@ public static class CommandHelpEmitter
         else
         {
             // 分支节点：类帮助
-            // pathLabel 用下划线连接命令段（如 "calc_advanced"），还原为空格即为完整命令路径
-            var commandPath = pathLabel.Replace('_', ' ');
-            AppendBranchHelp(sb, node, commandPath, globalOptionsHelp);
+            AppendBranchHelp(sb, node, pathLabel, globalOptionsHelp);
         }
 
         return sb.ToString().TrimEnd('\r', '\n');
@@ -498,8 +496,6 @@ public static class CommandHelpEmitter
 
         return sb.ToString().TrimEnd('\r', '\n');
     }
-
-    private static string ToMethodName(string path) => path.Replace('-', '_').Replace(' ', '_');
 
     /// <summary>
     /// 收集直接子节点中带 example 的项，返回示例文本列表。

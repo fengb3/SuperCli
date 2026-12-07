@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace SuperCli.IntegrationTests;
 
@@ -13,7 +14,7 @@ public static class CliRunner
         // Tests run from bin/Debug/net10.0 — navigate up to find Demo build output
         var testDir = AppContext.BaseDirectory;
         var repoRoot = Path.GetFullPath(Path.Combine(testDir, "..", "..", "..", "..", ".."));
-        var exePath = Path.Combine(repoRoot, "src", "SuperCli.Demo", "bin", "Debug", "net10.0", "SuperCli.Demo.exe");
+        var exePath = Path.Combine(repoRoot, "demo", "SuperCli.Demo", "bin", "Debug", "net10.0", "SuperCli.Demo.exe");
 
         if (!File.Exists(exePath))
             throw new FileNotFoundException($"Demo exe not found at {exePath}. Build the solution first.");
@@ -29,6 +30,8 @@ public static class CliRunner
             FileName = ExePath,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(ExePath)!

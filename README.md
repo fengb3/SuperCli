@@ -232,6 +232,59 @@ app --version           # Print version
 
 ## Architecture
 
+### Runtime command plugins
+
+A host opts in by registering a trusted directory before building the CLI.
+
+```csharp
+var plugins = Path.Combine(AppContext.BaseDirectory, "plugins");
+Directory.CreateDirectory(plugins);
+var app = CliApplication.CreateBuilder().LoadPlugin(plugins).Build();
+return await app.RunAsync(args);
+```
+
+Publish the host first. An independently built plugin can add commands on the
+next host start. The scanner reads `*.supercli.json` from the registered
+directory and its immediate child directories. To register one plugin, pass
+its manifest path or matching native library path to `LoadPlugin`.
+
+Use a .NET 10 library for the plugin. Reference `SuperCli.PluginSdk`, set
+`<PublishAot>true</PublishAot>` in the project before restore, and define
+commands with the same `[Command]` attributes used by the host. The SDK
+generates the manifest and native export. Publish on a machine with the
+Native AOT compiler prerequisites for the host process RID. For example, use
+Visual Studio's Desktop development with C++ workload and Windows SDK on x64 Windows.
+
+```powershell
+dotnet publish ./Host/Host.csproj -c Release -r win-x64 -p:PublishAot=true -o ./published-host
+./published-host/Host.exe --help
+dotnet publish ./MathExtras/MathExtras.csproj -c Release -r win-x64 -o ./out/MathExtras
+$destination = New-Item -ItemType Directory -Force ./published-host/plugins/MathExtras
+Copy-Item ./out/MathExtras/* -Destination $destination -Recurse -Force
+./published-host/Host.exe calc --help
+./published-host/Host.exe calc average --x 2 --y 4
+# 3
+```
+
+Deploy the manifest, the native library named by its `library` field and its
+native dependencies together. Framework-dependent .NET and Native AOT hosts
+of the same RID use the same plugin files. Help reads the manifests. Running a
+plugin command loads its native code into the host process with the host's
+permissions, so restrict write access to the registered paths. The framework
+combines shared groups in help and reports both sources when command paths
+collide. Restart the host after installing or updating plugins.
+
+The [plugin author guide](skill/supercli-plugin-sdk/SKILL.md) includes a complete
+project. The [plugin demo](demo/README.md) shows how to build a plugin from this
+checkout and load it into SuperCli.Demo.
+
+The [win-x64 acceptance script](tests/PluginFixtures/Verify-PublishedPlugins.ps1)
+publishes both host types and two plugins and checks the original host hashes.
+Run it with PowerShell 7 and the Windows Python launcher (`py`) for the isolated
+Ctrl+C console test.
+
+### Source generator
+
 ```
 Source Generator Pipeline
 ━━━━━━━━━━━━━━━━━━━━━━━━
@@ -254,10 +307,19 @@ CommandGenerator (IIncrementalGenerator)
 
 ```bash
 dotnet build SuperCli.slnx
-dotnet run --project src/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
+dotnet run --project demo/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
 ```
 
 The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.0` for Roslyn compatibility. If the DLL gets locked by `CSharpLanguageServer` during build, kill the process and retry.
+
+### NuGet releases
+
+Update the [shared version](src/SuperCli.Version.props) to release `SuperCli`
+and `SuperCli.PluginSdk` together. The [release workflow](.github/workflows/nuget-publish.yml)
+builds and tests the solution on Windows, publishes both packages on a version
+change on `master`, and attaches them to one GitHub release. NuGet Trusted
+Publishing for `nuget-publish.yml` must cover both package IDs and allow new
+package creation for the first SDK release.
 
 ## AI Agent Skill (Claude Code + others)
 

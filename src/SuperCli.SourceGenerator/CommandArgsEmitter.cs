@@ -46,7 +46,7 @@ public static class CommandArgsEmitter
 
                 foreach (var method in model.Methods)
                 {
-                    var sanitizedId = method.Id.Replace('.', '_');
+                    var sanitizedId = method.Id;
                     var nonExcludedParams = method.Parameters.Where(p => !p.IsExcluded).ToList();
 
                     // 生成 Args record（primary constructor，不可变）
@@ -102,20 +102,13 @@ public static class CommandArgsEmitter
 
         m.AppendLine("var ct = context.CancellationToken;");
 
-        // Step 1: 解析 -- 分隔符
-        m.AppendLine("var escapeIndex = context.Arguments.AsSpan().IndexOf(\"--\");");
-        m.AppendLine("ReadOnlyMemory<string> commandArgsMemory = (escapeIndex == -1)");
-        m.AppendLine("    ? context.Arguments.AsMemory(context.CommandDepth)");
-        m.AppendLine("    : context.Arguments.AsMemory(context.CommandDepth, escapeIndex - context.CommandDepth);");
-
         // Step 2: 变量声明（用于解析过程中的临时变量）
         for (int i = 0; i < nonExcludedParams.Count; i++)
         {
             var param = nonExcludedParams[i];
             if (param.DefaultValueExpr != null)
             {
-                var localType = param.DefaultValueExpr == "null" ? param.FullyQualifiedType : "var";
-                m.AppendLine($"{localType} arg{i} = {param.DefaultValueExpr};");
+                m.AppendLine($"{param.FullyQualifiedType} arg{i} = {param.DefaultValueExpr};");
             }
             else if (param.IsReferenceType)
             {
@@ -144,7 +137,9 @@ public static class CommandArgsEmitter
         if (nonExcludedParams.Count > 0)
         {
             m.AppendLine();
-            m.AppendLine("var commandArgs = commandArgsMemory.Span;");
+            m.AppendLine("var commandArgs = context.Arguments.AsSpan(context.CommandDepth);");
+            m.AppendLine("var escapeIndex = commandArgs.IndexOf(\"--\");");
+            m.AppendLine("if (escapeIndex >= 0) commandArgs = commandArgs[..escapeIndex];");
 
             if (positionalParams.Count > 0)
             {
@@ -176,7 +171,7 @@ public static class CommandArgsEmitter
                                 sw.Case(c =>
                                 {
                                     c.Value = $"{j}";
-                                    var parseExpr = GetParseExpression(param.SpecialType, "name");
+                                    var parseExpr = GetParseExpression(param, "name");
                                     c.AppendLine($"arg{argIdx} = {parseExpr};");
                                     if (param.IsRequired)
                                         c.AppendLine($"arg{argIdx}Parsed = true;");
@@ -253,9 +248,8 @@ public static class CommandArgsEmitter
             }
             else
             {
-                var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
-                c.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
-                c.AppendLine($"else arg{argIndex} = {parseExpr};");
+                var parseExpr = GetParseExpression(param.SpecialType, "name", "ParseArgsHelper.ReadOptionValue(commandArgs, ref i)");
+                c.AppendLine($"arg{argIndex} = {parseExpr};");
             }
 
             if (param.IsRequired)
@@ -284,9 +278,8 @@ public static class CommandArgsEmitter
                 }
                 else
                 {
-                    var parseExpr = GetParseExpression(param.SpecialType, "commandArgs[i]");
-                    i.AppendLine($"if (!ParseArgsHelper.TryIncrementIndex(ref i, commandArgs.Length)) ParseArgsHelper.ThrowArgumentParseFailed(\"{param.Name}\", commandArgs[i]);");
-                    i.AppendLine($"else arg{pi} = {parseExpr};");
+                    var parseExpr = GetParseExpression(param.SpecialType, "name", "ParseArgsHelper.ReadOptionValue(commandArgs, ref i)");
+                    i.AppendLine($"arg{pi} = {parseExpr};");
                 }
 
                 if (param.IsRequired)
@@ -303,26 +296,32 @@ public static class CommandArgsEmitter
     {
         cls.Method(m =>
         {
-            m.WithName("TryIncrementIndex")
-             .WithReturnType("bool")
-             .WithParameters("ref int i", "int length")
+            m.WithName("ReadOptionValue")
+             .WithReturnType("string")
+             .WithParameters("ReadOnlySpan<string> args", "ref int index")
              .WithKeyword("public")
              .WithKeyword("static");
 
-            m.If(i => { i.Condition = "i + 1 >= length"; })
-             .Else(e => { e.AppendLine("i++;"); });
-            m.AppendLine("return true;");
+            m.If(i =>
+            {
+                i.Condition = "index + 1 >= args.Length";
+                i.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException($\"Option '{args[index]}' requires a value.\");");
+            });
+            m.AppendLine("return args[++index];");
         });
 
         cls.Method(m =>
         {
-            m.WithName("ThrowArgumentParseFailed")
-             .WithParameters("string argName", "string value")
+            m.WithName("ParseValue<T>")
+             .WithReturnType("T")
+             .WithParameters("string name", "string value", "global::System.Func<string,T> convert")
              .WithKeyword("public")
              .WithKeyword("static");
-
-            m.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException(");
-            m.AppendLine("    $\"Failed to parse value '{value}' for argument '--{argName}'.\");");
+            m.AppendLine("try { return convert(value); }");
+            m.AppendLine("catch (global::System.Exception ex) when (ex is global::System.FormatException or global::System.OverflowException)");
+            m.AppendLine("{");
+            m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Failed to parse value '{value}' for argument '{name}'.\");");
+            m.AppendLine("}");
         });
 
         cls.Method(m =>
@@ -348,25 +347,28 @@ public static class CommandArgsEmitter
         });
     }
 
-    private static string GetParseExpression(SpecialType specialType, string spanAccess)
+    private static string GetParseExpression(ParameterModel param, string value)
+        => GetParseExpression(param.SpecialType, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral("--" + param.KebabName, true), value);
+
+    internal static string GetParseExpression(SpecialType specialType, string nameExpression, string value)
     {
-        return specialType switch
+        var type = specialType switch
         {
-            SpecialType.System_String => spanAccess,
-            SpecialType.System_Boolean => $"bool.Parse({spanAccess})",
-            SpecialType.System_Int32 => $"int.Parse({spanAccess})",
-            SpecialType.System_Int64 => $"long.Parse({spanAccess})",
-            SpecialType.System_Single => $"float.Parse({spanAccess})",
-            SpecialType.System_Double => $"double.Parse({spanAccess})",
-            SpecialType.System_Decimal => $"decimal.Parse({spanAccess})",
-            SpecialType.System_Byte => $"byte.Parse({spanAccess})",
-            SpecialType.System_SByte => $"sbyte.Parse({spanAccess})",
-            SpecialType.System_Int16 => $"short.Parse({spanAccess})",
-            SpecialType.System_UInt16 => $"ushort.Parse({spanAccess})",
-            SpecialType.System_UInt32 => $"uint.Parse({spanAccess})",
-            SpecialType.System_UInt64 => $"ulong.Parse({spanAccess})",
-            SpecialType.System_Char => $"char.Parse({spanAccess})",
-            _ => spanAccess
+            SpecialType.System_Boolean => "bool",
+            SpecialType.System_Int32 => "int",
+            SpecialType.System_Int64 => "long",
+            SpecialType.System_Single => "float",
+            SpecialType.System_Double => "double",
+            SpecialType.System_Decimal => "decimal",
+            SpecialType.System_Byte => "byte",
+            SpecialType.System_SByte => "sbyte",
+            SpecialType.System_Int16 => "short",
+            SpecialType.System_UInt16 => "ushort",
+            SpecialType.System_UInt32 => "uint",
+            SpecialType.System_UInt64 => "ulong",
+            SpecialType.System_Char => "char",
+            _ => null
         };
+        return type == null ? value : $"ParseArgsHelper.ParseValue<{type}>({nameExpression}, {value}, {type}.Parse)";
     }
 }

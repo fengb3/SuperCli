@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using Microsoft.CodeAnalysis.CSharp;
 using Fengb3.EasyCodeBuilder.Csharp;
 using Fengb3.EasyCodeBuilder.Csharp.OptionConfigurations;
 
@@ -99,7 +100,7 @@ public static class CommandDispatchEmitter
             {
                 var fullCommandPath = $"{model.FullClassCommandPath} {method.CommandName}";
                 var segments = fullCommandPath.Split(' ');
-                var sanitizedId = method.Id.Replace('.', '_');
+                var sanitizedId = method.Id;
 
                 var current = root;
                 for (int i = 0; i < segments.Length; i++)
@@ -131,8 +132,10 @@ public static class CommandDispatchEmitter
     /// </summary>
     private static void EmitDispatchEntryMethod(MethodOption m, DispatchNode root, string version)
     {
+        var hasCommands = root.Children.Count > 0;
+        var success = hasCommands ? "return 0;" : "return Task.FromResult(0);";
         m.WithName("Dispatch")
-         .WithReturnType("async Task<int>")
+         .WithReturnType(hasCommands ? "async Task<int>" : "Task<int>")
          .WithParameters(
              "IServiceProvider sp",
              "string[] args",
@@ -145,7 +148,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args.Length == 0";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-            i.AppendLine("return 0;");
+            i.AppendLine(success);
         });
         m.AppendLine();
 
@@ -154,7 +157,7 @@ public static class CommandDispatchEmitter
         {
             i.Condition = "args[0] == \"-h\" || args[0] == \"--help\" || args[0] == \"-?\"";
             i.AppendLine("Console.WriteLine(CommandHelp.Help_Text);");
-            i.AppendLine("return 0;");
+            i.AppendLine(success);
         });
         m.AppendLine();
 
@@ -164,22 +167,22 @@ public static class CommandDispatchEmitter
             i.Condition = "args[0] == \"--version\"";
             if (!string.IsNullOrEmpty(version))
             {
-                i.AppendLine($"Console.WriteLine(\"{version}\");");
+                i.AppendLine($"Console.WriteLine({SymbolDisplay.FormatLiteral(version, true)});");
             }
-            i.AppendLine("return 0;");
+            i.AppendLine(success);
         });
         m.AppendLine();
 
-        m.Switch(s =>
+        if (hasCommands) m.Switch(s =>
         {
             s.WithExpression("args[0]");
 
             foreach (var child in root.Children)
             {
-                var methodName = ToMethodName(child.Key);
+                var methodName = GeneratedIdentifier.Encode(child.Key);
                 s.Case(c =>
                 {
-                    c.Value = $"\"{child.Key}\"";
+                    c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
                     c.AppendLine($"return await Dispatch_{methodName}(sp, args, ct);");
                 });
             }
@@ -202,7 +205,7 @@ public static class CommandDispatchEmitter
         {
             if (child.Value.SanitizedMethodId is null)
             {
-                EmitDispatchMethodsRecursive(cls, child.Value, $"{pathLabel}_{child.Key}");
+                EmitDispatchMethodsRecursive(cls, child.Value, $"{pathLabel} {child.Key}");
             }
         }
     }
@@ -213,7 +216,7 @@ public static class CommandDispatchEmitter
     /// </summary>
     private static void EmitDispatchMethod(MethodOption m, DispatchNode node, string pathLabel)
     {
-        var methodName = ToMethodName(pathLabel);
+        var methodName = GeneratedIdentifier.Encode(pathLabel);
         var argIndex = node.Depth + 1;
         var helpField = $"CommandHelp.Help_Text_{methodName}";
 
@@ -255,18 +258,18 @@ public static class CommandDispatchEmitter
                     // 叶子节点：检查 help flag，然后执行命令
                     var leaf = child.Value;
                     var sanitizedId = leaf.SanitizedMethodId!;
-                    var leafHelpField = $"CommandHelp.Help_Text_{ToMethodName($"{pathLabel}_{child.Key}")}";
+                    var leafHelpField = $"CommandHelp.Help_Text_{GeneratedIdentifier.Encode($"{pathLabel} {child.Key}")}";
                     var checkIndex = argIndex + 1;
                     s.Case(c =>
                     {
-                        c.Value = $"\"{child.Key}\"";
+                        c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
                         c.AppendLine($"if (HasHelpFlag(args, {checkIndex}))");
                         c.AppendLine("{");
                         c.AppendLine($"    Console.WriteLine({leafHelpField});");
                         c.AppendLine("    return 0;");
                         c.AppendLine("}");
                         c.AppendLine("var context = sp.GetRequiredService<CommandExecuteContext>();");
-                        c.AppendLine($"context.CommandName = \"{leaf.FullCommandName}\";");
+                        c.AppendLine($"context.CommandName = {SymbolDisplay.FormatLiteral(leaf.FullCommandName, true)};");
                         c.AppendLine("context.Arguments = args;");
                         c.AppendLine($"context.CommandDepth = {leaf.Depth + 1};");
                         c.AppendLine("context.CancellationToken = ct;");
@@ -276,10 +279,10 @@ public static class CommandDispatchEmitter
                 else
                 {
                     // 分支节点：调用下一层 Dispatch_ 方法
-                    var childMethodName = ToMethodName($"{pathLabel}_{child.Key}");
+                    var childMethodName = GeneratedIdentifier.Encode($"{pathLabel} {child.Key}");
                     s.Case(c =>
                     {
-                        c.Value = $"\"{child.Key}\"";
+                        c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
                         c.AppendLine($"return await Dispatch_{childMethodName}(sp, args, ct);");
                     });
                 }
@@ -289,11 +292,6 @@ public static class CommandDispatchEmitter
         // 未匹配任何子命令 → throw CommandNotFoundException
         m.AppendLine($"throw new global::SuperCli.Exceptions.CommandNotFoundException(args[{argIndex}], {helpField});");
     }
-
-    /// <summary>
-    /// 将命令段路径转换为合法的 C# 方法名（用下划线连接）。
-    /// </summary>
-    private static string ToMethodName(string path) => path.Replace('-', '_').Replace(' ', '_');
 
     /// <summary>
     /// 生成 HasHelpFlag 辅助方法，检查 args 中是否包含 help flag。

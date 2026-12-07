@@ -54,12 +54,12 @@ public static class OutputFormatterEmitter
                 {
                     m.WithName("ParseAndStrip")
                      .WithReturnType("string[]")
-                     .WithParameters("string[] args", "CommandExecuteContext ctx")
+                     .WithParameters("string[] args", "CommandExecuteContext ctx", "bool validateEach = false")
                      .WithKeyword("public")
                      .WithKeyword("static");
 
                     m.AppendLine("var remaining = new List<string>();");
-                    m.AppendLine("string? format = null;");
+                    m.AppendLine("var format = \"json\";");
 
                     m.For(f =>
                     {
@@ -77,6 +77,7 @@ public static class OutputFormatterEmitter
                             }).Else(set =>
                             {
                                 set.AppendLine("format = args[i + 1];");
+                                set.AppendLine("if (validateEach) ValidateFormat(format);");
                                 set.AppendLine("i++;");
                             });
                             isOutput.AppendLine("continue;");
@@ -84,17 +85,16 @@ public static class OutputFormatterEmitter
                         f.AppendLine("remaining.Add(args[i]);");
                     });
 
-                    // Always resolve & assign the format (defaulting to "json") so a singleton
-                    // CommandExecuteContext never leaks a prior --output value across invocations.
-                    m.AppendLine("var resolvedFormat = format ?? \"json\";");
-                    m.If(bad =>
-                    {
-                        bad.Condition = "resolvedFormat != \"json\" && resolvedFormat != \"markdown\"";
-                        bad.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException($\"Unknown output format '{resolvedFormat}'. Known formats: json, markdown.\");");
-                    });
-                    m.AppendLine("ctx.OutputFormat = resolvedFormat;");
-
+                    m.AppendLine("if (!validateEach) ValidateFormat(format);");
+                    m.AppendLine("ctx.OutputFormat = format;");
                     m.AppendLine("return remaining.ToArray();");
+                });
+                cls.Method(m =>
+                {
+                    m.WithName("ValidateFormat").WithReturnType("void").WithParameters("string format")
+                     .WithKeyword("private").WithKeyword("static");
+                    m.AppendLine("if (format != \"json\" && format != \"markdown\")");
+                    m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Unknown output format '{format}'. Known formats: json, markdown.\");");
                 });
             });
         });

@@ -1,7 +1,35 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.CodeAnalysis;
 
 namespace SuperCli.SourceGenerator;
+
+internal static class GeneratedIdentifier
+{
+    internal static string ForMethod(string signature)
+    {
+        using var sha256 = SHA256.Create();
+        var digest = sha256.ComputeHash(Encoding.UTF8.GetBytes(signature));
+        var identifier = new StringBuilder("M", 65);
+        foreach (var octet in digest)
+            identifier.Append(octet.ToString("x2", CultureInfo.InvariantCulture));
+        return identifier.ToString();
+    }
+
+    // Encode delimiters and the escape marker itself, so distinct names stay distinct in C#.
+    internal static string Encode(string value)
+    {
+        var name = new StringBuilder();
+        foreach (var ch in value)
+        {
+            if (char.IsLetterOrDigit(ch)) name.Append(ch);
+            else name.Append('_').Append(((int)ch).ToString("X4", CultureInfo.InvariantCulture));
+        }
+        return name.ToString();
+    }
+}
 
 /// <summary>
 /// 表示 CLI 命令中单个参数的描述模型。
@@ -12,6 +40,8 @@ namespace SuperCli.SourceGenerator;
 /// </summary>
 public sealed class ParameterModel
 {
+    public Location? Location { get; set; }
+    public string DisplayType { get; set; } = "";
     /// <summary>
     /// 参数的原始名称（与 C# 方法参数名一致，PascalCase 形式）。
     /// <para>例如方法签名 <c>void Add(int X, int Y)</c> 中，此值为 <c>"X"</c>。</para>
@@ -116,13 +146,9 @@ public sealed class ParameterModel
 /// </summary>
 public sealed class CommandMethodModel
 {
+    public string Signature { get; set; } = "";
     /// <summary>
-    /// 命令的唯一标识符，格式为 <c>{命名空间}_{类全称}_{方法名}_{重载索引}</c>。
-    /// <para>
-    /// 由源生成器在分析阶段生成，用于后续逻辑中防止重复注册。
-    /// 重载索引从 0 开始，同一类中同名方法按出现顺序递增。
-    /// 例如 <c>"MyApp.CalcCommand.Add.0"</c>。
-    /// </para>
+    /// 命令方法签名编码后的标识符，共享于生成的参数、过滤器和分发管线。
     /// </summary>
     public string Id { get; set; } = "";
 
@@ -215,6 +241,7 @@ public sealed class CommandMethodModel
 /// </summary>
 public sealed class CommandClassModel
 {
+    public List<(string Path, string Summary)> AncestorGroups { get; } = [];
     /// <summary>
     /// 类级别的命令名称，来自类上的 <c>[Command("name")]</c> 特性。
     /// <para>

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -13,6 +14,9 @@ namespace SuperCli.SourceGenerator;
 [Generator]
 public sealed class CommandGenerator : IIncrementalGenerator
 {
+    private static readonly DiagnosticDescriptor GenerationFailure = new("SCGEN001", "Source generation failed",
+        "Command source generation failed ({0})", "SuperCli", DiagnosticSeverity.Error, true);
+
     private const string CommandAttributeFullName = "SuperCli.Attributes.CommandAttribute";
     private const string CommandFilterAttributeFullName = "SuperCli.Attributes.CommandFilterAttribute";
     private const string GlobalOptionsAttributeFullName = "SuperCli.Attributes.GlobalOptionsAttribute";
@@ -60,6 +64,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         var allOutputTypes = outputTypes.Collect();
 
+        var pluginSettings = context.AnalyzerConfigOptionsProvider.Combine(
+            context.CompilationProvider.Select((compilation, _) => compilation.AssemblyName))
+            .Select((pair, _) =>
+            {
+                pair.Left.GlobalOptions.TryGetValue("build_property.SuperCliPluginMode", out var mode);
+                pair.Left.GlobalOptions.TryGetValue("build_property.SuperCliPluginId", out var id);
+                return (Enabled: string.Equals(mode, "true", System.StringComparison.OrdinalIgnoreCase),
+                    Id: string.IsNullOrWhiteSpace(id) ? pair.Right ?? "" : id!);
+            });
+
         // Read $(Version) from MSBuild properties
         var versionProvider = context.AnalyzerConfigOptionsProvider
             .Select((options, _) =>
@@ -88,17 +102,25 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 return "";
             });
 
-        // decrepated
-        // context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
-        // {
-        //     if (models.IsDefaultOrEmpty) return;
-        //
-        //     var runnerSource = CommandEmitter.EmitCommandRunner(models);
-        //     spc.AddSource("GeneratedCommandRunner.g.cs", SourceText.From(runnerSource, Encoding.UTF8));
-        //
-        //     var builderSource = CommandEmitter.EmitBuilderOverride(models);
-        //     spc.AddSource("CliApplicationBuilder.g.cs", SourceText.From(builderSource, Encoding.UTF8));
-        // });
+        var catalogInput = allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider).Combine(rootDescriptionProvider);
+        context.RegisterSourceOutput(catalogInput.Combine(pluginSettings), (spc, input) =>
+        {
+            var (((classes, globals), version), description) = input.Left;
+            var models = classes.OfType<CommandClassModel>().GroupBy(c => c.ContainingType).Select(g => g.First());
+            var source = input.Right.Enabled
+                ? CommandCatalogEmitter.EmitPlugin(models, input.Right.Id, spc)
+                : CommandCatalogEmitter.EmitHost(models, globals.FirstOrDefault(), description, version);
+            spc.AddSource("CommandCatalog.g.cs", SourceText.From(source, Encoding.UTF8));
+        });
+
+        var globalDeclarations = context.SyntaxProvider.ForAttributeWithMetadataName(GlobalOptionsAttributeFullName,
+            static (node, _) => node is TypeDeclarationSyntax,
+            static (ctx, _) => ((TypeDeclarationSyntax)ctx.TargetNode).Identifier.GetLocation());
+        context.RegisterSourceOutput(globalDeclarations.Combine(pluginSettings), (spc, input) =>
+        {
+            if (input.Right.Enabled)
+                spc.ReportDiagnostic(Diagnostic.Create(CommandCatalogEmitter.PluginGlobals, input.Left));
+        });
 
         // 为所有命令类生成统一的扩展方法，放入单一静态类
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
@@ -131,16 +153,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令方法生成 Args 类和 ParseArgsFilter
         context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
         {
-            if (models.IsDefaultOrEmpty) return;
-
             var seenTypes = new HashSet<string>();
             var deduplicated = models
                 .Where(m => m is not null && seenTypes.Add(m.ContainingType))
@@ -154,8 +174,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -177,20 +197,18 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令生成路由分发方法
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(versionProvider),
+            allCommandClasses.Combine(versionProvider).Combine(pluginSettings),
             (spc, pair) =>
         {
-            var models = pair.Left;
-            var version = pair.Right;
-
-            if (models.IsDefaultOrEmpty) return;
+            if (pair.Right.Enabled) return;
+            var (models, version) = pair.Left;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -205,24 +223,24 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令生成帮助文本方法
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider).Combine(rootDescriptionProvider),
-            (spc, combined) =>
+            catalogInput.Combine(pluginSettings),
+            (spc, input) =>
         {
+            if (input.Right.Enabled) return;
+            var combined = input.Left;
             var rootDescription = combined.Right;
             var innerCombined = combined.Left;
             var pair = innerCombined.Left;
             var version = innerCombined.Right;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
-
-            if (models.IsDefaultOrEmpty) return;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -240,20 +258,35 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
         // 为所有命令生成 CliApplication 和 DI 注册
+        var visibleApplication = context.CompilationProvider.Select(static (compilation, _) => FindApplicationFacade(compilation));
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(allGlobalOptionsClasses),
-            (spc, pair) =>
+            allCommandClasses.Combine(allGlobalOptionsClasses).Combine(pluginSettings).Combine(visibleApplication),
+            (spc, combined) =>
         {
+            var (input, facade) = combined;
+            var pair = input.Left;
             var models = pair.Left;
             var globalOptsModels = pair.Right;
 
-            if (models.IsDefaultOrEmpty) return;
+            if (!input.Right.Enabled && models.IsDefaultOrEmpty && facade != ApplicationFacade.None)
+            {
+                if (facade == ApplicationFacade.NeedsBuildExtension)
+                    spc.AddSource("CliApplicationBuilderExtensions.g.cs", SourceText.From("""
+                        // <auto-generated/>
+                        namespace SuperCli;
+                        internal static class CliApplicationBuilderExtensions
+                        {
+                            public static CliApplication Build(this CliApplicationBuilder builder) => CliApplication.Build(builder);
+                        }
+                        """, Encoding.UTF8));
+                return;
+            }
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -264,14 +297,19 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
+                if (input.Right.Enabled)
+                {
+                    spc.AddSource("PluginExports.g.cs", SourceText.From(PluginExportEmitter.Emit(deduplicated), Encoding.UTF8));
+                    return;
+                }
                 var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated, globalOpts);
                 spc.AddSource("CliApplication.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -289,8 +327,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
 
@@ -308,10 +346,36 @@ public sealed class CommandGenerator : IIncrementalGenerator
             catch (System.Exception ex)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor("SCGEN001", "SourceGenerator Error", "{0}", "SuperCli", DiagnosticSeverity.Error, true),
-                    Location.None, ex.ToString()));
+                    GenerationFailure,
+                    Location.None, ex.GetType().Name));
             }
         });
+    }
+
+    private enum ApplicationFacade { None, Available, NeedsBuildExtension }
+
+    private static ApplicationFacade FindApplicationFacade(Compilation compilation)
+    {
+        var facades = compilation.GlobalNamespace.GetMembers("SuperCli").OfType<INamespaceSymbol>()
+            .SelectMany(ns => ns.GetTypeMembers("CliApplication", 0))
+            .Where(type => compilation.IsSymbolAccessibleWithin(type, compilation.Assembly))
+            .Take(2).ToArray();
+        if (facades.Length == 0) return ApplicationFacade.None;
+        // Allow factory calls on multiple libraries without introducing an ambiguous type reference.
+        if (facades.Length > 1) return ApplicationFacade.Available;
+        var facade = facades[0];
+        var extensions = facade.ContainingAssembly.GetTypeByMetadataName("SuperCli.CliApplicationBuilderExtensions");
+        if (extensions != null && compilation.IsSymbolAccessibleWithin(extensions, compilation.Assembly))
+            return ApplicationFacade.Available;
+
+        // Older command libraries offer only their own application factories.
+        var builder = compilation.GetTypeByMetadataName("SuperCli.CliApplicationBuilder");
+        var hasBuild = facade.GetMembers("Build").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, Arity: 0, DeclaredAccessibility: Accessibility.Public } &&
+            method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, builder) &&
+            SymbolEqualityComparer.Default.Equals(method.ReturnType, facade));
+        return hasBuild ? ApplicationFacade.NeedsBuildExtension : ApplicationFacade.Available;
     }
 
     private static CommandClassModel? BuildCommandClassModel(GeneratorSyntaxContext context)
@@ -353,7 +417,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         if (classCommandName is null)
             return null;
 
-        var classDocLines = CollectDocCommentLines(classDecl);
+        var classDocLines = CollectDocCommentLines(GetCommandDeclaration(typeSymbol)!);
         var model = new CommandClassModel
         {
             ClassCommandName = classCommandName,
@@ -365,11 +429,19 @@ public sealed class CommandGenerator : IIncrementalGenerator
             Location = classDecl.Identifier.GetLocation()
         };
 
+        for (var parent = typeSymbol.ContainingType; parent != null; parent = parent.ContainingType)
+        {
+            var name = GetCommandName(parent, FullyQualifiedFormat);
+            if (name == null) continue;
+            var declaration = GetCommandDeclaration(parent);
+            model.AncestorGroups.Add((BuildFullCommandPath(parent, name, FullyQualifiedFormat),
+                declaration == null ? "" : ExtractSummaryFromSyntax(declaration)));
+        }
+
         // 收集类级 [CommandFilter] 的泛型参数
         CollectFilterTypes(typeSymbol.GetAttributes(), model.ClassFilters, FullyQualifiedFormat);
 
         // Iterate methods, find those with [Command]
-        var methodNameOverloadIndex = new Dictionary<string, int>();
         foreach (var member in typeSymbol.GetMembers())
         {
             if (member is not IMethodSymbol method)
@@ -405,16 +477,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
             if (methodCommandName is null)
                 continue;
 
-            // 计算重载索引
-            if (!methodNameOverloadIndex.TryGetValue(method.Name, out var overloadIndex))
-                overloadIndex = 0;
-            methodNameOverloadIndex[method.Name] = overloadIndex + 1;
-
+            var signature = method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
             var methodModel = new CommandMethodModel
             {
-                Id = $"{model.ContainingType}_{method.Name}_{overloadIndex}",
+                Id = GeneratedIdentifier.ForMethod(signature),
                 CommandName = methodCommandName,
                 MethodName = method.Name,
+                Signature = signature,
                 ContainingType = model.ContainingType,
                 Summary = "",
                 Location = method.Locations.FirstOrDefault(),
@@ -427,7 +496,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             {
                 var docLines = CollectDocCommentLines(methodDecl);
                 methodModel.Summary = ExtractXmlElement(docLines, "summary");
-                methodModel.Example = ExtractXmlElement(docLines, "example");
+                methodModel.Example = ExtractExample(docLines);
             }
 
             // 提取参数描述
@@ -464,12 +533,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 var isFlag = specialType == SpecialType.System_Boolean;
                 var isRequired = !param.HasExplicitDefaultValue;
                 var defaultValueExpr = param.HasExplicitDefaultValue
-                    ? FormatDefaultValue(param.ExplicitDefaultValue, paramType)
+                    ? FormatDefaultValue(param.ExplicitDefaultValue)
                     : null;
 
                 methodModel.Parameters.Add(new ParameterModel
                 {
                     Name = param.Name,
+                    Location = param.Locations.FirstOrDefault(),
+                    DisplayType = paramType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
                     KebabName = kebabName,
                     FullyQualifiedType = paramType.ToDisplayString(isExcluded ? FullyQualifiedFormat : ArgumentTypeFormat),
                     SpecialType = specialType,
@@ -534,6 +605,10 @@ public sealed class CommandGenerator : IIncrementalGenerator
         return null;
     }
 
+    private static ClassDeclarationSyntax? GetCommandDeclaration(INamedTypeSymbol type) =>
+        type.GetAttributes().First(attr => attr.AttributeClass?.ToDisplayString(FullyQualifiedFormat) == CommandAttributeFullName)
+            .ApplicationSyntaxReference?.GetSyntax().FirstAncestorOrSelf<ClassDeclarationSyntax>();
+
     private static bool IsExcludedType(ITypeSymbol type, SymbolDisplayFormat format)
     {
         var fullName = type.ToDisplayString(format);
@@ -560,26 +635,39 @@ public sealed class CommandGenerator : IIncrementalGenerator
             if (i > 0 && char.IsUpper(c))
             {
                 sb.Append('-');
-                sb.Append(char.ToLower(c));
+                sb.Append(char.ToLowerInvariant(c));
             }
             else
             {
-                sb.Append(char.ToLower(c));
+                sb.Append(char.ToLowerInvariant(c));
             }
         }
 
         return sb.ToString();
     }
 
-    private static string? FormatDefaultValue(object? value, ITypeSymbol type)
+    private static string? FormatDefaultValue(object? value)
     {
         if (value is null) return "null";
         if (value is bool b) return b ? "true" : "false";
-        if (value is string s) return $"\"{s}\"";
-        if (value is char c) return $"'{c}'";
-        if (value.GetType().IsEnum)
-            return $"{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{value}";
-        return value.ToString();
+        if (value is string s) return SymbolDisplay.FormatLiteral(s, true);
+        if (value is char c) return SymbolDisplay.FormatLiteral(c, true);
+        if (value is float f)
+        {
+            if (float.IsNaN(f)) return "float.NaN";
+            if (float.IsPositiveInfinity(f)) return "float.PositiveInfinity";
+            if (float.IsNegativeInfinity(f)) return "float.NegativeInfinity";
+            return f.ToString("R", CultureInfo.InvariantCulture) + "F";
+        }
+        if (value is decimal d) return d.ToString(CultureInfo.InvariantCulture) + "M";
+        if (value is double number)
+        {
+            if (double.IsNaN(number)) return "double.NaN";
+            if (double.IsPositiveInfinity(number)) return "double.PositiveInfinity";
+            if (double.IsNegativeInfinity(number)) return "double.NegativeInfinity";
+            return number.ToString("R", CultureInfo.InvariantCulture);
+        }
+        return System.Convert.ToString(value, CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -631,7 +719,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         // 查找所有 <param name="...">...</param> 块
         for (int i = 0; i < lines.Count; i++)
         {
-            var line = lines[i];
+            var line = lines[i].Trim();
             if (!line.StartsWith("<param")) continue;
 
             // 提取 name 属性值
@@ -679,7 +767,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// 收集语法节点前所有 /// 注释行的纯文本内容（去除 /// 前缀和首尾空白）。
+    /// 去除 /// 及紧随其后的一个排版空格，保留作者的示例缩进。
     /// 同时检查 SingleLineDocumentationCommentTrivia 和 SingleLineCommentTrivia 以兼容不同 DocumentationMode。
     /// </summary>
     private static List<string> CollectDocCommentLines(SyntaxNode node)
@@ -698,7 +786,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             {
                 var trimmed = rawLine.TrimStart();
                 if (!trimmed.StartsWith("///")) continue;
-                var content = trimmed.Substring(3).Trim();
+                var content = trimmed.Substring(trimmed.StartsWith("/// ", System.StringComparison.Ordinal) ? 4 : 3);
                 result.Add(content);
             }
         }
@@ -754,6 +842,25 @@ public sealed class CommandGenerator : IIncrementalGenerator
         }
 
         return string.Join(" ", contentLines);
+    }
+
+    private static string ExtractExample(List<string> lines)
+    {
+        const string startTag = "<example>";
+        const string endTag = "</example>";
+        var docs = string.Join("\n", lines);
+        var start = docs.IndexOf(startTag, System.StringComparison.Ordinal);
+        if (start < 0) return "";
+        start += startTag.Length;
+        var end = docs.IndexOf(endTag, start, System.StringComparison.Ordinal);
+        if (end < 0) return "";
+        var example = docs.Substring(start, end - start);
+        if (!example.Contains("\n")) return example.Trim();
+        var content = example.Split('\n');
+        // Exclude the formatting on the opening and closing tag lines themselves.
+        var first = string.IsNullOrWhiteSpace(content[0]) ? 1 : 0;
+        var last = content.Length - (string.IsNullOrWhiteSpace(content[content.Length - 1]) ? 1 : 0);
+        return string.Join("\n", content, first, last - first);
     }
 
     /// <summary>

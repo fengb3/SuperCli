@@ -1,0 +1,116 @@
+using SuperCli.Exceptions;
+
+namespace SuperCli.Plugins;
+
+internal sealed record PluginRegistration(string ManifestPath, string LibraryPath, PluginManifest Manifest);
+
+internal sealed class PluginRegistry
+{
+    private const string ManifestSuffix = ".supercli.json";
+    internal static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
+
+    private readonly object gate = new();
+    private readonly Dictionary<string, PluginRegistration> registrations = new(PathComparer);
+    private bool isEnabled;
+
+    internal bool IsEnabled
+    {
+        get
+        {
+            lock (gate)
+            {
+                return isEnabled;
+            }
+        }
+    }
+
+    internal void Load(string path)
+    {
+        var batch = ReadBatch(path);
+        lock (gate)
+        {
+            foreach (var plugin in batch)
+            {
+                registrations.TryAdd(plugin.ManifestPath, plugin);
+            }
+
+            isEnabled = true;
+        }
+    }
+
+    internal PluginRegistration[] Snapshot()
+    {
+        lock (gate)
+        {
+            return registrations.Values.ToArray();
+        }
+    }
+
+    private static PluginRegistration[] ReadBatch(string path)
+    {
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        {
+            throw new PluginConfigurationException($"Invalid plugin path '{path}'.", exception);
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            try
+            {
+                return Directory.EnumerateFiles(fullPath, "*" + ManifestSuffix)
+                    .Concat(Directory.EnumerateDirectories(fullPath)
+                        .SelectMany(directory => Directory.EnumerateFiles(directory, "*" + ManifestSuffix)))
+                    .Select(ReadRegistration)
+                    .ToArray();
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+            {
+                throw new PluginConfigurationException($"Could not scan plugin directory '{fullPath}'.", exception);
+            }
+        }
+
+        if (!File.Exists(fullPath))
+            throw new PluginConfigurationException($"Plugin path '{fullPath}' does not exist.");
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (fullPath.EndsWith(ManifestSuffix, comparison))
+            return [ReadRegistration(fullPath)];
+
+        var extension = Path.GetExtension(fullPath);
+        if (!PathComparer.Equals(extension, ".dll") && !PathComparer.Equals(extension, ".so") &&
+            !PathComparer.Equals(extension, ".dylib"))
+        {
+            throw new PluginConfigurationException($"Plugin path '{fullPath}' is not a manifest or native library.");
+        }
+
+        var manifestPath = Path.ChangeExtension(fullPath, ManifestSuffix);
+        var registration = ReadRegistration(manifestPath);
+        if (!PathComparer.Equals(fullPath, registration.LibraryPath))
+        {
+            throw new PluginConfigurationException(
+                $"Plugin manifest '{manifestPath}' declares library '{registration.LibraryPath}', which does not match '{fullPath}'.");
+        }
+
+        return [registration];
+    }
+
+    private static PluginRegistration ReadRegistration(string manifestPath)
+    {
+        var manifest = PluginManifest.Read(manifestPath);
+        var libraryPath = Path.Combine(Path.GetDirectoryName(manifestPath)!, manifest.Library);
+        if (!File.Exists(libraryPath))
+        {
+            throw new PluginConfigurationException(
+                $"Plugin manifest '{manifestPath}' declares library '{libraryPath}', which does not exist.");
+        }
+
+        return new PluginRegistration(manifestPath, libraryPath, manifest);
+    }
+}
