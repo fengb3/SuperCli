@@ -3,7 +3,9 @@
     <File Path="docs/superpowers/specs/2026-06-01-super-cli-design.md" />
     <File Path="docs/superpowers/specs/2026-06-02-easy-dependency-injection-design.md" />
   </Folder>
-  <Project Path="src/SuperCli.Demo/SuperCli.Demo.csproj" />
+  <Folder Name="/demo/">
+    <Project Path="demo/SuperCli.Demo/SuperCli.Demo.csproj" />
+  </Folder>
   <Project Path="src/SuperCli/SuperCli.csproj" />
   <Project Path="src/SuperCli.PluginSdk/SuperCli.PluginSdk.csproj" />
   <Project Path="src/EasyDependencyInjection/EasyDependencyInjection.csproj" />

@@ -37,7 +37,7 @@
 | `src/SuperCli.PluginSdk/`（新增） | 插件作者引用的 NuGet 包，含模式设置和发布任务。读取编译后的元数据，补全平台字段。 |
 | [插件 SDK 开发 skill](../../../skill/supercli-plugin-sdk/SKILL.md) | 插件作者指南，包含独立类库、SDK 生成的部署文件和原宿主验收示例。任务 5 将它装入 SDK 包并验证安装，任务 8 用已发布宿主验证指南示例。 |
 | `tests/SuperCli.PluginTests/`、`tests/PluginFixtures/`（新增） | 前者用 xUnit 测协议、生成结果和生命周期，后者作为独立 NuGet 消费者，在真实发布目录验收。 |
-| `tests/SuperCli.IntegrationTests/` | 已有 `CliRunner` 固定运行 `src/SuperCli.Demo/bin/Debug/net10.0/SuperCli.Demo.exe`。在 Windows 根目录先构建 Debug，再运行这组测试。 |
+| `tests/SuperCli.IntegrationTests/` | 已有 `CliRunner` 固定运行 `demo/SuperCli.Demo/bin/Debug/net10.0/SuperCli.Demo.exe`。在 Windows 根目录先构建 Debug，再运行这组测试。 |
 
 下文的命令从仓库根目录运行。PowerShell 会话先设置以下变量。首次执行任务 1 时创建 `$pt` 指向的测试项目。从空临时目录或唯一版本生成测试包，防止 NuGet 命中上一次的包。
 

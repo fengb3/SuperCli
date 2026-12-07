@@ -304,7 +304,7 @@ CommandGenerator (IIncrementalGenerator)
 
 ```bash
 dotnet build SuperCli.slnx
-dotnet run --project src/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
+dotnet run --project demo/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 --y 2
 ```
 
 The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.0` for Roslyn compatibility. If the DLL gets locked by `CSharpLanguageServer` during build, kill the process and retry.
