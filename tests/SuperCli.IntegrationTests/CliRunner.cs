@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace SuperCli.IntegrationTests;
 
@@ -29,6 +30,8 @@ public static class CliRunner
             FileName = ExePath,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(ExePath)!

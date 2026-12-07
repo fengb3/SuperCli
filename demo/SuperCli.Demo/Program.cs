@@ -1,7 +1,19 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using System.Text;
 using SuperCli;
 
 [assembly: CliDescription("SuperCli Demo — a sample CLI application showcasing all SuperCli features")]
+
+// Preserve Unicode when the CLI output is piped or captured.
+var redirectedEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+if (Console.IsOutputRedirected)
+{
+    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), redirectedEncoding) { AutoFlush = true });
+}
+if (Console.IsErrorRedirected)
+{
+    Console.SetError(new StreamWriter(Console.OpenStandardError(), redirectedEncoding) { AutoFlush = true });
+}
 
 var builder = CliApplication.CreateBuilder();
 var pluginDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
