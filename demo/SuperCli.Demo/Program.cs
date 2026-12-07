@@ -4,6 +4,12 @@ using SuperCli;
 [assembly: CliDescription("SuperCli Demo — a sample CLI application showcasing all SuperCli features")]
 
 var builder = CliApplication.CreateBuilder();
+var pluginDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
+if (Directory.Exists(pluginDirectory))
+{
+    builder.LoadPlugin(pluginDirectory);
+}
+
 var app = builder.Build();
 return await app.RunAsync(args);
 

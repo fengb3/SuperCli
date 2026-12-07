@@ -275,7 +275,10 @@ combines shared groups in help and reports both sources when command paths
 collide. Restart the host after installing or updating plugins.
 
 The [plugin author guide](skill/supercli-plugin-sdk/SKILL.md) includes a complete
-project. The [win-x64 acceptance script](tests/PluginFixtures/Verify-PublishedPlugins.ps1)
+project. The [plugin demo](demo/README.md) shows how to build a plugin from this
+checkout and load it into SuperCli.Demo.
+
+The [win-x64 acceptance script](tests/PluginFixtures/Verify-PublishedPlugins.ps1)
 publishes both host types and two plugins and checks the original host hashes.
 Run it with PowerShell 7 and the Windows Python launcher (`py`) for the isolated
 Ctrl+C console test.
