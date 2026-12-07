@@ -312,6 +312,15 @@ dotnet run --project demo/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 -
 
 The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.0` for Roslyn compatibility. If the DLL gets locked by `CSharpLanguageServer` during build, kill the process and retry.
 
+### NuGet releases
+
+Update the [shared version](src/SuperCli.Version.props) to release `SuperCli`
+and `SuperCli.PluginSdk` together. The [release workflow](.github/workflows/nuget-publish.yml)
+builds and tests the solution on Windows, publishes both packages on a version
+change on `master`, and attaches them to one GitHub release. NuGet Trusted
+Publishing for `nuget-publish.yml` must cover both package IDs and allow new
+package creation for the first SDK release.
+
 ## AI Agent Skill (Claude Code + others)
 
 SuperCli ships a skill that teaches AI coding agents (Claude Code, and any agent that reads

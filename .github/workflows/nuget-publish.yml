@@ -1,179 +1,187 @@
 name: 🚀 NuGet Package CI/CD
 
 on:
-  push:
-    branches:
-      - master
+  pull_request:
+    branches: [master]
     paths:
-      - 'src/SuperCli/SuperCli.csproj'
+      - '.github/workflows/nuget-publish.yml'
+      - 'src/**'
+      - 'skill/**'
+      - 'tests/**'
+      - 'demo/**'
+      - 'SuperCli.slnx'
+      - 'README.md'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/nuget-publish.yml'
+      - 'src/SuperCli.Version.props'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   DOTNET_VERSION: '10.0.x'
-  PROJECT_PATH: 'src/SuperCli/SuperCli.csproj'
-  PACKAGE_OUTPUT_DIRECTORY: ${{ github.workspace }}/output
+  VERSION_FILE: 'src/SuperCli.Version.props'
+  MAIN_PROJECT: 'src/SuperCli/SuperCli.csproj'
+  SDK_PROJECT: 'src/SuperCli.PluginSdk/SuperCli.PluginSdk.csproj'
+  PACKAGE_OUTPUT_DIRECTORY: 'output'
   NUGET_SOURCE_URL: 'https://api.nuget.org/v3/index.json'
 
 jobs:
-  check-version-changed:
-    name: 🤓 Check Version Changed
-    runs-on: ubuntu-latest
-    outputs:
-      version_changed: ${{ steps.check.outputs.changed }}
-      version: ${{ steps.extract.outputs.version }}
-    steps:
-      - name: 🤓 Checkout code
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
-
-      - name: 🔍 Check if Version changed
-        id: check
-        run: |
-          CURRENT_VERSION=$(grep -oP '<Version>\K[^<]+' ${{ env.PROJECT_PATH }})
-
-          if git rev-parse HEAD~1 >/dev/null 2>&1; then
-            PREVIOUS_VERSION=$(git show HEAD~1:${{ env.PROJECT_PATH }} | grep -oP '<Version>\K[^<]+' || echo "")
-            if [ "$CURRENT_VERSION" != "$PREVIOUS_VERSION" ]; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-              echo "✅ Version changed: $PREVIOUS_VERSION -> $CURRENT_VERSION"
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
-              echo "ℹ️ Version unchanged: $CURRENT_VERSION"
-            fi
-          else
-            echo "changed=true" >> $GITHUB_OUTPUT
-            echo "✅ First commit or manual trigger, proceeding with build"
-          fi
-
-      - name: 🏷️ Extract version number
-        id: extract
-        run: |
-          VERSION=$(grep -oP '<Version>\K[^<]+' ${{ env.PROJECT_PATH }})
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "📦 Extracted version: $VERSION"
-
   build-and-test:
-    name: 🔨 Build & Test
-    runs-on: ubuntu-latest
-    needs: check-version-changed
-    if: needs.check-version-changed.outputs.version_changed == 'true'
-
+    name: Build, test and pack
+    runs-on: windows-2025
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      changed: ${{ steps.version.outputs.changed }}
     steps:
-    - name: 📥 Checkout code
-      uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-    - name: ⚙️ Setup .NET
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Read shared package version
+        id: version
+        shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $current = [xml](Get-Content -LiteralPath $env:VERSION_FILE -Raw)
+          $version = $current.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+          "version=$version" >> $env:GITHUB_OUTPUT
 
-    - name: 📦 Restore dependencies
-      run: dotnet restore ${{ env.PROJECT_PATH }}
+          $changed = $false
+          if ($env:GITHUB_REF -eq 'refs/heads/master') {
+            $base = $env:BEFORE
+            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+              $base = 'HEAD^'
+            }
+            $path = git ls-tree --name-only $base -- $env:VERSION_FILE
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # Before the shared file, the main project set the package version.
+            if (!$path) { $path = $env:MAIN_PROJECT }
+            $previous = git show "${base}:$path"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $previous = [xml]($previous -join "`n")
+            $previousVersion = $previous.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+            $changed = $version -ne $previousVersion
+            Write-Host "Package version $previousVersion -> $version"
+          }
+          "changed=$($changed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
-    - name: 🔨 Build project
-      run: dotnet build ${{ env.PROJECT_PATH }} --configuration Release --no-restore
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
 
-    - name: 🧪 Run tests (if exists)
-      run: |
-        if [ -d "tests" ] || [ -d "test" ] || [ -d "Tests" ] || [ -d "Test" ]; then
-          echo "Running tests..."
-          dotnet test --configuration Release --no-build --verbosity normal
-        else
-          echo "No test projects found, skipping tests"
-        fi
+      - name: Build solution
+        run: dotnet build SuperCli.slnx --configuration Debug
+
+      - name: Run tests
+        run: dotnet test SuperCli.slnx --configuration Debug --no-build
+
+      - name: Pack SuperCli
+        run: dotnet pack $env:MAIN_PROJECT --configuration Release --output $env:PACKAGE_OUTPUT_DIRECTORY
+
+      - name: Pack SuperCli.PluginSdk
+        run: dotnet pack $env:SDK_PROJECT --configuration Release --output $env:PACKAGE_OUTPUT_DIRECTORY
+
+      - name: Upload both packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: |
+            ${{ env.PACKAGE_OUTPUT_DIRECTORY }}/SuperCli.${{ steps.version.outputs.version }}.nupkg
+            ${{ env.PACKAGE_OUTPUT_DIRECTORY }}/SuperCli.PluginSdk.${{ steps.version.outputs.version }}.nupkg
+          if-no-files-found: error
+          overwrite: true
 
   publish:
-    name: 📦 Publish to NuGet
-    needs: [check-version-changed, build-and-test]
+    name: Publish both NuGet packages
+    needs: build-and-test
+    if: github.ref == 'refs/heads/master' && needs.build-and-test.outputs.changed == 'true'
     runs-on: ubuntu-latest
-    if: needs.check-version-changed.outputs.version_changed == 'true'
+    concurrency:
+      group: nuget-release-${{ needs.build-and-test.outputs.version }}
     permissions:
-      id-token: write   # OIDC: 让 GitHub 签发短期令牌给 NuGet
-      contents: write   # 创建 tag 和 release
-
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.build-and-test.outputs.version }}
     steps:
-    - name: 📥 Checkout code
-      uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-    - name: ⚙️ Setup .NET
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
 
-    - name: 🏷️ Get version
-      id: version
-      run: |
-        VERSION="${{ needs.check-version-changed.outputs.version }}"
-        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-        echo "📦 Package version: $VERSION"
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-packages
+          path: ${{ env.PACKAGE_OUTPUT_DIRECTORY }}
 
-    - name: 📦 Restore dependencies
-      run: dotnet restore ${{ env.PROJECT_PATH }}
+      - name: Verify package files and tag
+        run: |
+          test -f "$PACKAGE_OUTPUT_DIRECTORY/SuperCli.$VERSION.nupkg"
+          test -f "$PACKAGE_OUTPUT_DIRECTORY/SuperCli.PluginSdk.$VERSION.nupkg"
+          tag="v$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ $(git rev-parse "$tag^{commit}") != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $tag already belongs to a different commit"
+              exit 1
+            fi
+          fi
 
-    - name: 📦 Create NuGet package
-      run: |
-        dotnet pack ${{ env.PROJECT_PATH }} \
-          --configuration Release \
-          --output ${{ env.PACKAGE_OUTPUT_DIRECTORY }}
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
 
-    - name: 📋 List generated packages
-      run: ls -la ${{ env.PACKAGE_OUTPUT_DIRECTORY }}
+      - name: Publish SuperCli and then SuperCli.PluginSdk
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          for package in SuperCli SuperCli.PluginSdk; do
+            dotnet nuget push "$PACKAGE_OUTPUT_DIRECTORY/$package.$VERSION.nupkg" \
+              --api-key "$NUGET_API_KEY" --source "$NUGET_SOURCE_URL" --skip-duplicate
+          done
 
-    # ── Trusted Publishing: OIDC → 临时 API Key，无需长期 secret ──
-    - name: 🔑 NuGet login (OIDC → temp API key)
-      uses: NuGet/login@v1
-      id: nuget-login
-      with:
-        user: ${{ secrets.NUGET_USER }}
+      - name: Create Git tag
+        run: |
+          tag="v$VERSION"
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$tag" -m "Release version $VERSION"
+            git push origin "refs/tags/$tag"
+          fi
 
-    - name: 🚀 Publish package to NuGet
-      run: |
-        dotnet nuget push "${{ env.PACKAGE_OUTPUT_DIRECTORY }}/*.nupkg" \
-          --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }} \
-          --source ${{ env.NUGET_SOURCE_URL }} \
-          --skip-duplicate
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Release ${{ env.VERSION }}
+          body: |
+            ## NuGet packages
 
-    - name: 📸 Upload package artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: nuget-packages
-        path: ${{ env.PACKAGE_OUTPUT_DIRECTORY }}/*.nupkg
+            - [SuperCli](https://www.nuget.org/packages/SuperCli/${{ env.VERSION }})
+            - [SuperCli.PluginSdk](https://www.nuget.org/packages/SuperCli.PluginSdk/${{ env.VERSION }})
 
-    - name: 🏷️ Create Git Tag
-      run: |
-        VERSION="${{ steps.version.outputs.VERSION }}"
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        git tag -a "v$VERSION" -m "Release version $VERSION"
-        git push origin "v$VERSION"
-        echo "✅ Created and pushed tag: v$VERSION"
+            ## Installation
 
-    - name: 🎉 Create GitHub Release
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: v${{ steps.version.outputs.VERSION }}
-        name: Release ${{ steps.version.outputs.VERSION }}
-        body: |
-          ## 🎉 Release ${{ steps.version.outputs.VERSION }}
+            ```bash
+            dotnet add package SuperCli --version ${{ env.VERSION }}
+            dotnet add package SuperCli.PluginSdk --version ${{ env.VERSION }}
+            ```
 
-          ### 📦 NuGet Package
-          - **Package**: [SuperCli](https://www.nuget.org/packages/SuperCli/)
-          - **Version**: ${{ steps.version.outputs.VERSION }}
-
-          ### 📥 Installation
-          ```bash
-          dotnet add package SuperCli --version ${{ steps.version.outputs.VERSION }}
-          ```
-
-          ### 🔗 Links
-          - [NuGet Package](https://www.nuget.org/packages/SuperCli/${{ steps.version.outputs.VERSION }})
-          - [Documentation](https://github.com/${{ github.repository }}/blob/master/README.md)
-
-          ---
-          *This release was automatically generated by GitHub Actions* 🤖
-        files: ${{ env.PACKAGE_OUTPUT_DIRECTORY }}/*.nupkg
-        draft: false
-        prerelease: false
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            [Documentation](https://github.com/${{ github.repository }}/blob/master/README.md)
+          files: |
+            ${{ env.PACKAGE_OUTPUT_DIRECTORY }}/SuperCli.${{ env.VERSION }}.nupkg
+            ${{ env.PACKAGE_OUTPUT_DIRECTORY }}/SuperCli.PluginSdk.${{ env.VERSION }}.nupkg
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
