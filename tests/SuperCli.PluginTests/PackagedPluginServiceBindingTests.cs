@@ -78,6 +78,8 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
         File.WriteAllText(Path.Combine(host, "Program.cs"), """
             using Microsoft.Extensions.DependencyInjection;
             using SuperCli;
+            if (System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault)
+                throw new InvalidOperationException("JSON reflection is enabled in the host.");
             var builder = CliApplication.CreateBuilder().LoadPlugin(args[0]);
             Configure(builder.Services);
             await using var app = builder.Build(new ServiceProviderOptions { ValidateScopes = true });
@@ -116,7 +118,8 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
         string publish = Path.Combine(plugin, "out");
         Publish(plugin, publish);
         string manifest = Directory.GetFiles(publish, "*.supercli.json").Single();
-        PublishedPluginFixture.DotNet(host, "build", "-c", "Release").EnsureSuccess();
+        PublishedPluginFixture.DotNet(host, "build", "-c", "Release",
+            "-p:JsonSerializerIsReflectionEnabledByDefault=false").EnsureSuccess();
         var managed = PublishedPluginFixture.DotNet(host, Path.Combine(host, "bin", "Release", "net10.0", "AbiProbe.dll"), manifest);
         managed.EnsureSuccess();
         Assert.Contains("Native service round trip passed", managed.Stdout);

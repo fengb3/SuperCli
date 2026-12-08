@@ -14,7 +14,7 @@ public sealed class PluginOperation
     private readonly TaskCompletionSource<int> terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ulong operation;
     private readonly ulong[]? fixedResult;
-    private bool accepted, cancelSent;
+    private bool accepted, cancelSent, received;
     public PluginCallSink Sink { get; }
     public unsafe void* Output => Unsafe.AsPointer(ref fixedResult![0]);
     public unsafe byte* Presence => (byte*)Output + sizeof(ulong);
@@ -25,7 +25,8 @@ public sealed class PluginOperation
         this.token = token;
         operation = call.Channel.Local.AllocateOperationId();
         if (needsOutput) fixedResult = GC.AllocateArray<ulong>(2, pinned: true);
-        Sink = new(token) { OnDelivery = Delivered };
+        Sink = new(token) { DeliveryExit = terminal };
+        Sink.OnDelivery += Delivered;
     }
 
     public ServiceCallFrame CreateFrame()
@@ -44,16 +45,16 @@ public sealed class PluginOperation
     {
         lock (gate)
         {
-            if (!accepted || cancelSent || terminal.Task.IsCompleted || !token.IsCancellationRequested) return;
+            if (!accepted || cancelSent || received || !token.IsCancellationRequested) return;
             cancelSent = true;
         }
         var peer = call.Channel.Peer;
         peer.Table->Cancel(peer.Connection, operation);
     }
 
-    private void Delivered(int status)
+    private void Delivered(int _)
     {
-        lock (gate) terminal.TrySetResult(status);
+        lock (gate) received = true;
     }
 
     public static async Task<T> Invoke<T>(PluginServiceBinding binding, CancellationToken token, bool needsOutput,
@@ -137,7 +138,7 @@ public sealed class PluginIncomingOperation
             cancelling = true;
             users++;
         }
-        try { source.Cancel(); }
+        try { chain.RunInContext(source.Cancel); }
         finally { Exit(); }
     }
 

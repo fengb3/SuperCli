@@ -43,7 +43,7 @@ public sealed class PluginOperationTests
             }
         }
         """], assemblyName: "OperationHost").Emit());
-    private static readonly Lazy<Module> Provider = new(() => new Module("AsyncProvider", """
+    private const string PluginSource = """
         using Microsoft.Extensions.DependencyInjection;
         using SuperCli.PluginTests;
         namespace SuperCli;
@@ -58,7 +58,8 @@ public sealed class PluginOperationTests
                 s.ExportTransient<IAsyncProbe>(p => p.GetRequiredService<PluginOperationTests.Probe>(), key:"transient");
             }
         }
-        """, independentRuntime: true));
+        """;
+    private static readonly Lazy<Module> Provider = new(() => new Module("AsyncProvider", PluginSource, independentRuntime: true));
     private static TaskCompletionSource<AsyncResult>? pendingResult;
     private static TaskCompletionSource? hold;
     private static Action<CancellationToken>? observe;
@@ -252,6 +253,106 @@ public sealed class PluginOperationTests
     }
 
     [Fact]
+    public async Task ReceiverCallbackExitKeepsReverseTicketAlive()
+    {
+        // A shared runtime here lets this test interpose on the real reverse caller's local sink.
+        await using var app = Build(null, Host.Value, new Module("DeliveryExit", PluginSource));
+        await app.Services.GetRequiredService<IAsyncProbe>().Signal();
+        var binding = BindingOf(detached!.Target!);
+        var host = (ServiceEndpoint)app.GetConnection(app.Providers.Single()).Channel.Local;
+        var tickets = (System.Collections.IDictionary)typeof(HostAdmissionRegistry)
+            .GetField("active", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(host.Admissions)!;
+        using var recorded = new ManualResetEventSlim();
+        using var leave = new ManualResetEventSlim();
+        backHold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var work = PluginOperation.Invoke(binding, default, false, (call, operation) =>
+            {
+                operation.Sink.OnDelivery += _ =>
+                {
+                    recorded.Set();
+                    leave.Wait(Limit);
+                };
+                return StartReverse(call, operation);
+            }, op => System.Text.Encoding.UTF8.GetString(op.Sink.Payload.Span));
+            Assert.Single(tickets);
+            var close = app.DisposeAsync().AsTask();
+            backHold.SetResult();
+            Assert.True(recorded.Wait(Limit));
+            await Assert.ThrowsAsync<TimeoutException>(() => work.WaitAsync(TimeSpan.FromMilliseconds(300)));
+            Assert.Single(tickets);
+            Assert.False(close.IsCompleted);
+            leave.Set();
+            Assert.Equal("held!", await work.WaitAsync(Limit));
+            await close.WaitAsync(Limit);
+            Assert.Empty(tickets);
+        }
+        finally { leave.Set(); backHold.TrySetResult(); backHold = null; detached = null; }
+    }
+
+    private static unsafe int StartReverse(PluginServiceCall call, PluginOperation operation)
+    {
+        var frame = operation.CreateFrame();
+        var error = call.Context;
+        var slot = (delegate* unmanaged[Cdecl]<ulong, Call*, Call*, Slice*, int>)call.Slot(0);
+        var bytes = "held"u8.ToArray();
+        fixed (byte* data = bytes)
+        {
+            var input = PluginServiceCall.Buffer(data, bytes);
+            return slot(call.Instance, &frame.Context, &error, &input);
+        }
+    }
+
+    [Fact]
+    public async Task UnsafeCancellationCallbackReentersClosingScopeWithBindingAncestry()
+    {
+        await using var app = Build(null, Host.Value, Provider.Value);
+        await using var owner = app.CreateAsyncScope();
+        var probe = owner.ServiceProvider.GetRequiredKeyedService<IAsyncProbe>("scoped");
+        await probe.Signal();
+        using var source = new CancellationTokenSource();
+        var marker = new AsyncLocal<string?>();
+        var finish = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ancestor = BindingToken.Create();
+        number = (_, token) =>
+        {
+            marker.Value = "registration";
+            token.UnsafeRegister(_ =>
+            {
+                try
+                {
+                    Assert.Equal("cancellation thread", marker.Value);
+                    Assert.Equal("cancel!", detached!("cancel").WaitAsync(Limit).GetAwaiter().GetResult());
+                    finish.TrySetResult(37);
+                }
+                catch (Exception ex) { finish.TrySetException(ex); }
+            }, null);
+            return new(finish.Task);
+        };
+        try
+        {
+            Task<int?> work;
+            using (BindingPath.Push(ancestor)) work = probe.Number(1, source.Token).AsTask();
+            insideResolverCallback = () =>
+            {
+                Assert.Same(owner, PluginCallChain.Current!.Scope);
+                Assert.True(BindingPath.Contains(ancestor));
+                return Task.CompletedTask;
+            };
+            var close = app.DisposeAsync().AsTask();
+            Task cancel;
+            using (ExecutionContext.SuppressFlow())
+                cancel = Task.Run(() => { marker.Value = "cancellation thread"; source.Cancel(); });
+            await cancel.WaitAsync(Limit);
+            Assert.Equal(37, await work.WaitAsync(Limit));
+            await close.WaitAsync(Limit);
+        }
+        finally { finish.TrySetResult(0); number = null; detached = null; insideResolverCallback = null; }
+    }
+
+    [Fact]
     public async Task CallerDrainsCancellationCallbackAfterTerminalResultHasBeenDecoded()
     {
         await using var app = Build(null, Host.Value, Provider.Value);
@@ -341,7 +442,7 @@ public sealed class PluginOperationTests
         using var leaveDeliver = new ManualResetEventSlim();
         var finish = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
         int cancellations = 0, completions = 0;
-        result.OnDelivery = _ => { Interlocked.Increment(ref completions); enteredDeliver.Set(); leaveDeliver.Wait(Limit); };
+        result.OnDelivery += _ => { Interlocked.Increment(ref completions); enteredDeliver.Set(); leaveDeliver.Wait(Limit); };
         using var earlier = new PluginCallSink();
         Assert.Equal(Success, Start(call, previous, earlier, error, storage, valid: true));
         earlier.ThrowIfFailed(Success, expectPayload: true);
@@ -392,7 +493,7 @@ public sealed class PluginOperationTests
         using var call = BindingOf(app.Services.GetRequiredService<IAsyncProbe>()).Enter();
         using var sink = new PluginCallSink();
         var delivered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        sink.OnDelivery = status => delivered.TrySetResult(status);
+        sink.OnDelivery += status => delivered.TrySetResult(status);
         hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
@@ -419,7 +520,7 @@ public sealed class PluginOperationTests
         }
     }
 
-    private static PluginServiceBinding BindingOf(IAsyncProbe probe) =>
+    private static PluginServiceBinding BindingOf(object probe) =>
         (PluginServiceBinding)probe.GetType().GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
             .Single(f => f.FieldType == typeof(PluginServiceBinding)).GetValue(probe)!;
 

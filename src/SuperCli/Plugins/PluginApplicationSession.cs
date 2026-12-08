@@ -217,6 +217,17 @@ internal sealed class PluginCallChain : IDisposable
         Active.Value = this;
     }
 
+    // Cancel enters on the requesting thread. Install only protocol state so UnsafeRegister
+    // observes that thread's user ExecutionContext and Register can still restore its own.
+    internal void RunInContext(Action action)
+    {
+        var previousChain = Active.Value;
+        using var restorePath = BindingPath.Install(Incoming?.Bindings);
+        Active.Value = this;
+        try { action(); }
+        finally { Active.Value = previousChain; }
+    }
+
     internal void RestoreAmbient()
     {
         Active.Value = previous;
