@@ -153,12 +153,10 @@ public static class CliApplicationBuilderEmitter
                         }
                         return 1;
                     }
-                    catch (global::SuperCli.Exceptions.ArgumentParseException ex)
-                    {
-                        Console.Error.WriteLine(ex.Message);
-                        return 1;
-                    }
-                    catch (global::SuperCli.Exceptions.PluginServiceException ex)
+                    catch (global::System.Exception ex) when (
+                        ex is global::SuperCli.Exceptions.ArgumentParseException
+                            or global::SuperCli.Exceptions.PluginServiceException
+                            or global::SuperCli.Exceptions.PluginConfigurationException)
                     {
                         Console.Error.WriteLine(ex.Message);
                         return 1;

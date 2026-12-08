@@ -126,7 +126,7 @@ internal static class ServiceRegistrationScanner
         // Recover only an unambiguous framework candidate with an explicit lambda resolver.
         if (bound is not (IInvocationOperation or IDynamicInvocationOperation) &&
             (bound is not IInvalidOperation || candidates.Length != 1 ||
-             FindSyntaxArgument(call, method, "resolve")?.Expression is not AnonymousFunctionExpressionSyntax))
+             !IsResolverLambda(FindSyntaxArgument(call, method, "resolve")?.Expression)))
             return null;
 
         var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
@@ -140,6 +140,13 @@ internal static class ServiceRegistrationScanner
             ? new ServiceRegistrationModel(contract, GetContractIdentity(contract), key, name, lifetime, location)
             : null;
         return new ServiceRegistrationCall(registration, diagnostics.ToImmutable());
+    }
+
+    private static bool IsResolverLambda(ExpressionSyntax? expression)
+    {
+        while (expression is ParenthesizedExpressionSyntax parentheses)
+            expression = parentheses.Expression;
+        return expression is AnonymousFunctionExpressionSyntax;
     }
 
     private static bool IsRegistrationMethod(IMethodSymbol method, INamedTypeSymbol registrationType)

@@ -334,12 +334,16 @@ public sealed class PluginServiceBindingTests
         await app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    [Fact]
-    public async Task ResolverUsingGeneratedMemberMatchesRuntimeRegistration()
+    [Theory]
+    [InlineData("")]
+    [InlineData("((")]
+    public async Task ResolverUsingGeneratedMemberMatchesRuntimeRegistration(string parentheses)
     {
-        var module = new Module("Discovery", PluginSource.Replace("Observe.Trace(\"bind\");",
-            "p.GetRequiredService<ICallback>().Echo(PluginCatalog.Id);")
-            .Replace("return p.GetRequiredService<Probe>(); });", "return p.GetRequiredService<Probe>(); }, name: \"generated\", key: \"catalog\");"));
+        const string resolver = "p => { p.GetRequiredService<ICallback>().Echo(PluginCatalog.Id); return p.GetRequiredService<Probe>(); }";
+        var expression = parentheses + resolver + new string(')', parentheses.Length);
+        var module = new Module("Discovery", PluginSource.Replace(
+            "p => { Observe.Trace(\"bind\"); return p.GetRequiredService<Probe>(); }",
+            expression + ", name: \"generated\", key: \"catalog\""));
         var export = Assert.Single(module.Registration().Manifest.Exports, x => x.Name == "generated");
         Assert.Equal("catalog", export.Key);
         await using var app = Build(module);

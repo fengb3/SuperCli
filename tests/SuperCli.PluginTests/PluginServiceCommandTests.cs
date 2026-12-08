@@ -56,7 +56,61 @@ public sealed class PluginServiceCommandTests
                 [Command("run")] public void Run() => callback.Echo("x");
             }
             """;
-        var module = new PluginServiceBindingTests.Module("Faulty", plugin,
+        await AssertCommandError(host, plugin, route, details);
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("reverse")]
+    public async Task CommandReportsContractFingerprintMismatch(string route)
+    {
+        const string host = """
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            using SuperCli.Attributes;
+            using SuperCli.Plugins;
+            public interface IChanged { int Read(); }
+            public static class HostSetup
+            {
+                public static void Configure(IServiceCollection s)
+                {
+                    s.AddScoped<CommandExecuteContext>();
+                    s.AddScoped<Local>();
+                    s.ImportService<IChanged>();
+                    s.ExportScoped<IChanged>(_ => throw new Exception("unreachable"));
+                }
+                public static Task<int> Run(PluginApplicationSession session, string[] args) => new CliApplication(session).RunAsync(args);
+                public static HostCommandCatalog Catalog() => GeneratedCommandCatalog.CreateHostCatalog();
+            }
+            [Command("local")] public class Local(IChanged service) { [Command("run")] public void Run() => service.Read(); }
+            """;
+        const string plugin = """
+            using System;
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli.Attributes;
+            public interface IChanged { string Read(); }
+            namespace SuperCli
+            {
+                internal static partial class PluginServices
+                {
+                    static partial void Configure(IServiceCollection s)
+                    {
+                        s.ImportService<IChanged>();
+                        s.ExportScoped<IChanged>(_ => throw new Exception("unreachable"));
+                    }
+                }
+                [Command("reverse")] public class Reverse(IChanged service) { [Command("run")] public void Run() => service.Read(); }
+            }
+            """;
+        await AssertCommandError(host, plugin, route, ["CommandHost::IChanged", "mismatched fingerprint"], "CommandHost");
+    }
+
+    private static async Task AssertCommandError(string host, string plugin, string route, string[] details,
+        string? pluginAssemblyName = null)
+    {
+        var module = new PluginServiceBindingTests.Module("Faulty", plugin, assemblyName: pluginAssemblyName,
             commands: [new(["reverse", "run"], "", "", [])], independentRuntime: true);
         var assembly = new GeneratorFixture([host], assemblyName: "CommandHost").Emit();
         var setup = assembly.GetType("HostSetup")!;
