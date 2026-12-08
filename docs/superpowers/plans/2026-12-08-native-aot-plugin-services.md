@@ -101,8 +101,11 @@
 | Slice（16） | `byte* data@0, i32 count@8, u8 isNull@12, zero[3]@13`。count 为字节数且 ≥0，正数须有指针，null 必须是 (0,0,1)，空值为 (0,0,0)。 |
 | Endpoint（24）、ConnectIn（56） | Endpoint 为 Header、`u64 connection@8, Mgmt* table@16`。ConnectIn 为 Header、`byte expectedCatalogSha256[32]@8, Endpoint* host@40, Slice* hostOffers@48`。hostOffers 是包含 `exports` 和布尔字段 `validateScopes` 的 UTF-8 JSON 对象。插件按本地导入取交集，并采用宿主的作用域校验设置。插件核对自身编译期 catalogId 后提交 output。两端都验证对方管理表。 |
 | Mgmt（64） | Header 后的 7 个函数地址依次为 OpenScope@8、CloseScope@16、Bind@24、Release@32、Execute@40、Cancel@48、Close@56。 |
+| 宿主反向服务管理表（80） | 保留上述 64 字节前缀，Header.byteSize 写 80。追加 EnterCall@64、LeaveCall@72 两个 Cdecl 指针。宿主向本连接提供匹配的服务时发布扩展表。插件在建立容器前校验长度及两个非空槽；没有匹配服务的连接和纯命令端仍支持 64 字节表。插件自己的管理表可保持 64 字节。 |
+| 反向调用票据（16） | `u64 ticket@0, u64 chain@8`。两者非零，ticket 只能在签发它的连接释放。 |
 | Binding（32）、ContractTable（40+N×P） | Binding 为 Header、`u64 instance@8, ContractTable* table@16, u32 tableBytes@24, u32 reserved@28`。表为 Header、`byte contractSha256[32]@8`、从偏移 40 起的 N 个必需非空函数地址。绑定须核对请求的契约 ID、版本、双重表长及指纹。任一失败均在读业务槽前结束。 |
-| Call（64） | Header、`u64 chain@8, scope@16, operation@24, sinkId@32, deliverFn*@40, isCancelledFn*@48, u32 flags@56, u32 reserved@60`。scope 在接收端的当前连接命名空间内。flags 位 0 表示启动前已请求取消。链 ID 在所属应用内唯一，跨连接反向调用沿用链身份。本地另存链与任务作用域的映射。 |
+| Call（64） | Header、`u64 chain@8, scope@16, operation@24, sinkId@32, deliverFn*@40, isCancelledFn*@48, u32 flags@56, u32 reserved@60`。scope 在接收端的当前连接命名空间内。flags 位 0 表示启动前已请求取消，位 1 表示携带绑定路径，其他位为 0。链 ID 由宿主统一签发，所有嵌套和反向调用沿用链身份。本地另存链与任务作用域的映射。 |
+| 带绑定路径的 Call（80） | 保留 Call 前缀，位 1 置位且 byteSize 至少为 80。追加 `BindingToken* path@64, i32 count@72, u32 reserved@76=0`。每项 16 字节，是不解引用的签发模块标识（指针宽度）和模块内唯一 u64 序号。count 必须为正，path 非空。发送方固定数组到本次原生入口返回，接收方在执行业务前复制。解析导出委托时将该绑定的 token 加入路径，跨模块或 Task.Run 仍可检测真实循环；同链独立分支可并发等待。普通无绑定路径的 Call 仍为 64 字节。编译后的服务适配器须支持位 1，旧适配器应按未知标志拒绝。 |
 | 固定宽度结果 | 调用方提供对齐的 out 指针。可空结果额外提供单独的 u8* hasValue。固定宽度入参直接传值，可空入参依次传 u8 hasValue 和底层值。变长入参传 Slice*。字符串结果交付原始 UTF-8，DTO/数组结果交付 JSON。 |
 
 **函数原型**　下表的 `C/I/S/O` 分别为 u64 连接、实例、作用域、操作 ID。所有返回 i32 的函数以 0 表示成功/已接受，1 协议或配置错误，2 业务错误，3 协作取消，4 对象已关闭。绑定 JSON 使用清单中的 contractId、fingerprint、exportId。只允许当前连接授权的导出。实例归属作用域与 Call 中的调用作用域可不同。
@@ -112,6 +115,7 @@
 | OpenScope / CloseScope | `(C, u64 peerScope, Call*, u64* outScope)` / `(C, S, Call*)`，按连接配对作用域 |
 | Bind / Release | `(C, S ownerScope, Slice* request, Call*, Binding* outBinding)` / `(C, I, Call*)` |
 | Execute / Cancel / Close | `(C, S, Slice* commandRequest, Call*, i32* exitCode)` / `(C, O)` / `(C, Call*)`。Execute 的退出码与协议状态分开。 |
+| 宿主 EnterCall / LeaveCall | `(C, S owner, S invocation, u64 inheritedChain, Call* error, Ticket* output) -> i32` / `(C, u64 ticket) -> i32`。顶层传 inheritedChain=0，宿主签发新链；嵌套传入原链并核对返回同一 ID。error 仅交付诊断，其临时 ID 不参与准入。EnterCall 失败时输出归零并撤销部分准入。成功时宿主保留应用、绑定所属作用域、调用作用域和端点租约。插件在绑定或编码输入之前获得票据，在调用完成且本地租约退出之后释放。关闭拒绝新顶层调用，仍允许已受理链回入，并等票据排空。LeaveCall 移除活跃票据，无需保留历史；过期或跨连接票据返回 Closed。管理 OpenScope、CloseScope 和连接关闭使用宿主签发的独立链。 |
 | 普通方法、访问器 | `(I, Call*, 契约入参…, 固定结果的 out 指针…)->i32`。void/变长结果省去 out。属性 get/set 各占一槽。末尾 CancellationToken 映射到 Call 控制字段。 |
 | 异步启动 | `(I, Call* operationCall, Call* startError, 契约入参…, 固定结果的 out 指针…)->i32`。拒绝时只向 startError 交付原因。受理后用 operationCall 的 deliver 通知终态。 |
 | 调用方回调 | `deliver(u64 sinkId, i32 status, Slice* payload)->void`、`isCancelled(u64 sinkId)->i32`。deliver 内复制 payload。错误体是含 pluginId、contractId、member、reason 的 UTF-8 JSON。同步固定结果只写 out，变长结果或错误仅交付一次。异步成功和取消也须通知完成。 |

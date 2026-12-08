@@ -11,7 +11,8 @@ public interface ISecond { string Read(); }
 public record Packet(string[] Values);
 public sealed class CountedValue(int number)
 {
-    public int Number { get { Reads++; return number; } init => number = value; }
+    public int Number { get { BeforeRead?.Invoke(); Reads++; return number; } init => number = value; }
+    internal Action? BeforeRead;
     internal int Reads;
 }
 public interface IBindingProbe : IFirst, ISecond
@@ -23,7 +24,7 @@ public interface IBindingProbe : IFirst, ISecond
     string Origin();
     int Inspect(CountedValue value);
 }
-public interface ICallback { string Echo(string input); }
+public interface ICallback { string Echo(string input); int Inspect(CountedValue value); }
 public interface IHidden { void Hidden(); }
 
 public sealed class PluginServiceBindingTests
@@ -57,6 +58,7 @@ public sealed class PluginServiceBindingTests
         {
             public static Action<string> Trace = _ => {};
             public static Action<CancellationToken> OnMark = _ => {};
+            public static Func<CountedValue, int> Detached;
         }
         internal class RootProbe() : Probe(null) { public override string Kind => "root"; }
         internal class ProbeForKey(ICallback callback) : Probe(callback);
@@ -69,7 +71,7 @@ public sealed class PluginServiceBindingTests
             public virtual string Kind => "scope";
             public async ValueTask DisposeAsync() { await Task.Yield(); Observe.Trace("plugin " + Kind); }
             public int Count { get; set; }
-            public string Origin() => PluginCatalog.Id;
+            public string Origin() { Observe.Detached = callback.Inspect; return PluginCatalog.Id; }
             public int Inspect(CountedValue value) { Observe.Trace("inspect"); return value.Number; }
             string IFirst.Read() => "first";
             string ISecond.Read() => "second";
@@ -102,18 +104,37 @@ public sealed class PluginServiceBindingTests
         {
             int count;
             public string Echo(string value) { HostSetup.Trace("echo"); return (++count) + value; }
+            public int Inspect(CountedValue value) { HostSetup.Trace("inspect"); return value.Number; }
             public void Dispose() { GC.KeepAlive(root); HostSetup.Trace("host scope"); }
         }
         """;
-    private sealed class Module(string id, string source = PluginSource, string? assemblyName = null, PluginCommand[]? commands = null)
+    private sealed class Module(string id, string source = PluginSource, string? assemblyName = null, PluginCommand[]? commands = null,
+        bool independentRuntime = false)
     {
-        internal readonly Assembly Assembly = new GeneratorFixture([source], true, id, assemblyName: assemblyName ?? id).Emit();
+        private readonly GeneratorFixture fixture = new([source], true, id, assemblyName: assemblyName ?? id);
+        private readonly System.Runtime.Loader.AssemblyLoadContext? context = independentRuntime ? CreateContext() : null;
+        private Assembly? assembly;
+        internal Assembly Assembly => assembly ??= fixture.Emit(context);
+        private static System.Runtime.Loader.AssemblyLoadContext CreateContext()
+        {
+            var context = new System.Runtime.Loader.AssemblyLoadContext("independent plugin runtime", isCollectible:true);
+            context.LoadFromAssemblyPath(typeof(CliApplicationBuilder).Assembly.Location);
+            return context;
+        }
+        internal Func<CountedValue, int> Detached => (Func<CountedValue, int>)Assembly.GetType("SuperCli.Observe")!.GetField("Detached")!.GetValue(null)!;
+        internal void AlignModuleCounterWithHost(ulong chain)
+        {
+            var runtime = context!.Assemblies.Single(a => a.GetName().Name == "SuperCli");
+            // The pre-fix adapter issued a sink ID and then a chain ID from the independent module counter.
+            runtime.GetType("SuperCli.Plugins.Interop.PluginIds")!.GetField("last", BindingFlags.Static | BindingFlags.NonPublic)!
+                .SetValue(null, checked((long)(chain >> 1) - 2));
+        }
         internal readonly string Id = id;
         internal int Connections;
         internal void Observe(Action<string> observer) => Assembly.GetType("SuperCli.Observe")!.GetField("Trace")!.SetValue(null, observer);
         internal PluginRegistration Registration()
         {
-            var catalog = Catalog(Assembly);
+            var catalog = Catalog(context == null ? Assembly : fixture.Emit());
             return new(Id, Id, new(2, 2, Id, "win-x64", Id, Assembly.GetType("SuperCli.PluginCatalog")!
                 .GetField("CatalogId", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetRawConstantValue()!.ToString()!,
                 [], commands ?? [], catalog.Imports.Select(i => i.Metadata).ToArray(), catalog.Exports.Select(e => e.Metadata).ToArray()));
@@ -124,6 +145,208 @@ public sealed class PluginServiceBindingTests
             return PluginAbi.Connect((delegate* unmanaged[Cdecl]<ConnectIn*, Endpoint*, Call*, int>)Assembly
                 .GetType("SuperCli.PluginExports")!.GetMethod("Connect")!.MethodHandle.GetFunctionPointer(), host, offers, plugin.Manifest.CatalogId);
         }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task DetachedReverseCallRetainsAdmissionAcrossSerialization(bool cached, bool closeApp)
+    {
+        var module = new Module("Detached");
+        var app = Build(module);
+        var scope = app.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<IBindingProbe>().Origin();
+        var detached = module.Detached;
+        if (cached) Assert.Equal(11, detached(new CountedValue(11)));
+        using var encoding = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var dto = new CountedValue(17) { BeforeRead = () =>
+        {
+            encoding.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+        }};
+        var work = Task.Run(() => detached(dto));
+        Assert.True(encoding.Wait(TimeSpan.FromSeconds(10)));
+        var close = Task.Run(async () =>
+        {
+            if (closeApp) await app.DisposeAsync(); else await scope.DisposeAsync();
+        });
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                try
+                {
+                    using var admission = closeApp ? (IDisposable)app.EnterRun() : scope.Enter(ulong.MaxValue);
+                    return false;
+                }
+                catch (ObjectDisposedException) { return true; }
+            }, TimeSpan.FromSeconds(5)));
+            Assert.False(close.IsCompleted);
+            release.Set();
+            Assert.Equal(17, await work.WaitAsync(TimeSpan.FromSeconds(5)));
+            await close.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            release.Set();
+            await Task.Run(async () => await app.DisposeAsync()).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndependentModuleCannotReuseHostChainDuringConcurrentWork(bool closing)
+    {
+        var module = new Module("Independent", independentRuntime:true);
+        await using var app = Build(module);
+        await using var heldScope = app.CreateAsyncScope();
+        await using var otherScope = app.CreateAsyncScope();
+        var held = heldScope.ServiceProvider.GetRequiredService<IBindingProbe>();
+        var origin = (closing ? heldScope : otherScope).ServiceProvider.GetRequiredService<IBindingProbe>();
+        origin.Origin();
+        var detached = module.Detached;
+        Assert.Equal(3, detached(new CountedValue(3)));
+        ulong heldId = 0, detachedId = 0;
+        using var admitted = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var trace = Host.Value.GetType("HostSetup")!.GetField("Trace")!;
+        var previous = trace.GetValue(null);
+        trace.SetValue(null, (Action<string>)(e =>
+        {
+            if (e == "echo") { heldId = PluginCallChain.Current!.Id; admitted.Set(); Assert.True(release.Wait(TimeSpan.FromSeconds(10))); }
+            if (e == "inspect") detachedId = PluginCallChain.Current!.Id;
+        }));
+        var work = Task.Run(() => held.Echo("held"));
+        try
+        {
+            Assert.True(admitted.Wait(TimeSpan.FromSeconds(10)));
+            module.AlignModuleCounterWithHost(heldId);
+            if (closing)
+            {
+                var close = app.DisposeAsync().AsTask();
+                var failure = Record.Exception(() => detached(new CountedValue(22)));
+                Assert.NotNull(failure);
+                Assert.Equal(0UL, detachedId);
+                release.Set();
+                await close.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            else
+            {
+                Assert.Equal(22, detached(new CountedValue(22)));
+                Assert.NotEqual(heldId, detachedId);
+            }
+        }
+        finally { release.Set(); await work; trace.SetValue(null, previous); }
+    }
+
+    [Fact]
+    public async Task RecursiveFirstBindAcrossThreadHopReturnsConfigurationFault()
+    {
+        var source = PluginSource.Replace("Observe.Trace(\"bind\");", """
+            System.Threading.Tasks.Task.Run(() => p.GetRequiredService<ICallback>().Echo("bind"))
+                .WaitAsync(System.TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            """);
+        var module = new Module("Cycle", source, independentRuntime:true);
+        await using var app = Build(module);
+        await using var scope = app.CreateAsyncScope();
+        var probe = scope.ServiceProvider.GetRequiredService<IBindingProbe>();
+        var trace = Host.Value.GetType("HostSetup")!.GetField("Trace")!;
+        var previous = trace.GetValue(null);
+        trace.SetValue(null, (Action<string>)(e => { if (e == "echo") _ = probe.Count; }));
+        try
+        {
+            var failure = Assert.Throws<SuperCli.Exceptions.PluginServiceException>(() => probe.Count);
+            Assert.Contains("Circular binding", failure.Reason);
+        }
+        finally { trace.SetValue(null, previous); }
+    }
+
+    [Fact]
+    public async Task HostManagementCallCanOpenAnotherScopeDuringDetachedPluginWork()
+    {
+        var module = new Module("Management", independentRuntime:true);
+        await using var app = Build(module);
+        await using var scope = app.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<IBindingProbe>().Origin();
+        var detached = module.Detached;
+        Assert.Equal(8, detached(new CountedValue(8)));
+        using var control = new PluginCallSink();
+        var management = control.CreateCall();
+        module.AlignModuleCounterWithHost(management.Chain);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var trace = Host.Value.GetType("HostSetup")!.GetField("Trace")!;
+        var previous = trace.GetValue(null);
+        trace.SetValue(null, (Action<string>)(e =>
+        {
+            if (e == "inspect") { entered.Set(); Assert.True(release.Wait(TimeSpan.FromSeconds(10))); }
+        }));
+        var work = Task.Run(() => detached(new CountedValue(21)));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            var peer = app.GetConnection(module.Registration()).Channel.Peer;
+            OpenAndClose(peer, management);
+        }
+        finally { release.Set(); trace.SetValue(null, previous); }
+        Assert.Equal(21, await work.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        static unsafe void OpenAndClose(Endpoint peer, Call management)
+        {
+            ulong opened = 0;
+            Assert.Equal(Success, peer.Table->OpenScope(peer.Connection, ulong.MaxValue, &management, &opened));
+            Assert.Equal(Success, peer.Table->CloseScope(peer.Connection, opened, &management));
+        }
+    }
+
+    [Fact]
+    public async Task HostAdmissionRejectsAnUnissuedClaimOfReentry()
+    {
+        var module = new Module("Unissued");
+        await using var app = Build(module);
+        var channel = app.GetConnection(module.Registration()).Channel;
+        // Publish the host table for the same live endpoint. The plugin has no active
+        // incoming call on this connection, so a nonzero inherited ID is invalid.
+        var host = HostCallAdmission.Publish((ServiceEndpoint)channel.Local);
+        using var sink = new PluginCallSink();
+        Assert.Throws<ObjectDisposedException>(() =>
+        {
+            using var claim = HostCallAdmission.Acquire(host, 0, 0, ulong.MaxValue, sink);
+        });
+    }
+
+    [Fact]
+    public async Task ParallelSiblingsInOneCommandChainJoinTheSameFirstBind()
+    {
+        var module = new Module("Siblings");
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int binds = 0;
+        module.Observe(e =>
+        {
+            if (e != "bind") return;
+            Interlocked.Increment(ref binds);
+            started.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+        });
+        await using var app = Build(module);
+        await using var scope = app.CreateAsyncScope();
+        using var command = PluginApplicationSession.EnterLocalCommand(scope.ServiceProvider);
+        var service = scope.ServiceProvider.GetRequiredService<IBindingProbe>();
+        var first = Task.Run(() => service.Count);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+        using var ready = new ManualResetEventSlim();
+        var second = Task.Run(() => { ready.Set(); return service.Count; });
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(5)));
+        try { Assert.False(((IAsyncResult)second).AsyncWaitHandle.WaitOne(TimeSpan.FromMilliseconds(200))); }
+        finally { release.Set(); }
+        var results = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([0, 0], results);
+        Assert.Equal(1, binds);
     }
     private static PluginServiceCatalog Catalog(Assembly assembly) => assembly.GetType("SuperCli.GeneratedServiceCatalog")!
         .GetMethod("Create", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<PluginServiceCatalog>>()();

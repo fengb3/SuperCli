@@ -16,7 +16,7 @@ public sealed class PluginServiceBinding
     private readonly string peerName;
     private readonly object gate = new();
     private TaskCompletionSource<Binding>? pending;
-    private int bindingThread;
+    private BindingToken bindingToken;
 
     internal PluginServiceBinding(PluginServiceScope owner, Func<ServiceChannel> channel, PluginServiceCatalog.Import import, Offer offer, string peerName)
     {
@@ -31,22 +31,35 @@ public sealed class PluginServiceBinding
     {
         var current = PluginCallChain.Current;
         var active = current?.Scope;
-        bool nested = current != null && (active?.Directory == owner.Directory || owner.Directory.Owns(current.Services));
+        bool nested = current != null && (active == null ? owner.Directory.Owns(current.Services) : active.Directory == owner.Directory);
         var invocation = nested ? active ?? owner.Directory.Find(current!.Services) : owner;
         var call = new PluginServiceCall(token);
         try
         {
-            if (owner.Directory.Application is { } app) call.Keep(app.EnterUse(nested));
-            if (!nested) call.Keep(new PluginCallChain(invocation.ServiceProvider));
+            ServiceChannel? link = null;
+            ulong? issued = null;
+            if (owner.Directory.Application is { } app) call.Lifetime = app.EnterUse(nested);
+            else
+            {
+                ulong inherited = nested ? current!.Id : 0;
+                owner.CheckOpen(inherited);
+                if (invocation != owner) invocation.CheckOpen(inherited);
+                link = channel();
+                var admission = HostCallAdmission.Acquire(link.Peer, owner.PeerScope, invocation.PeerScope,
+                    inherited, call.Sink);
+                call.Lifetime = admission;
+                issued = admission.Chain;
+            }
+            if (!nested) call.Keep(new PluginCallChain(invocation.ServiceProvider, scope: invocation, chain: issued));
             ulong chain = PluginCallChain.Current!.Id;
             call.Keep(owner.Enter(chain));
             if (invocation != owner) call.Keep(invocation.Enter(chain));
             if (!string.Equals(import.Metadata.Fingerprint, offer.Fingerprint, StringComparison.Ordinal))
                 throw new PluginConfigurationException($"Provider '{peerName}' export '{offer.ExportId}' for contract '{offer.ContractId}' has a mismatched fingerprint.");
-            var link = channel();
+            link ??= channel();
             var pair = invocation.Pair(link);
             call.Context = call.Sink.CreateCall(pair.Local, chain);
-            call.Keep(link.Local.EnterScope(call.Context));
+            call.EndpointLease = link.Local.EnterScope(call.Context);
             call.Context.Scope = pair.Remote;
             var bound = GetBinding(link, call.Context);
             call.SetBinding(bound, import.Slots);
@@ -62,14 +75,15 @@ public sealed class PluginServiceBinding
         lock (gate)
         {
             bind = pending == null;
+            if (bind) bindingToken = BindingToken.Create();
             attempt = pending ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (bind) bindingThread = Environment.CurrentManagedThreadId;
-            else if (!attempt.Task.IsCompleted && bindingThread == Environment.CurrentManagedThreadId)
+            if (!bind && !attempt.Task.IsCompleted && BindingPath.Contains(bindingToken))
                 throw new PluginConfigurationException($"Circular binding for '{offer.ContractId}' export '{offer.ExportId}'.");
         }
         if (!bind) return attempt.Task.GetAwaiter().GetResult();
         try
         {
+            using var path = BindingPath.Push(bindingToken);
             var pair = owner.Pair(link);
             var result = BindRemote(link.Peer, pair.Remote, new(import.Metadata.ContractId, import.Metadata.Fingerprint, offer.ExportId),
                 import.Slots, &context);
@@ -95,12 +109,17 @@ public sealed unsafe class PluginServiceCall : IDisposable
     private readonly Stack<IDisposable> admissions = new();
     private Binding binding;
     private int slots;
+    private BindingPath.Buffer? path;
     public Call Context;
     public ulong Instance => binding.Instance;
     public PluginCallSink Sink { get; }
     internal PluginServiceCall(CancellationToken token) => Sink = new(token);
+    internal IDisposable? Lifetime { private get; set; }
+    internal PluginEndpoint.Lease? EndpointLease { private get; set; }
     internal void SetBinding(Binding value, int slots) => (binding, this.slots) = (value, slots);
     internal void Keep(IDisposable admission) => admissions.Push(admission);
+    public ServiceCallFrame CreateFrame() => BindingPath.IsActive
+        ? (path ??= new()).Frame(Context) : new ServiceCallFrame { Context = Context };
     public nint Slot(int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
@@ -109,7 +128,14 @@ public sealed unsafe class PluginServiceCall : IDisposable
     }
     public void Dispose()
     {
+        path?.Dispose();
         while (admissions.TryPop(out var admission)) admission.Dispose();
+        // Releasing the last native lease can run CloseScope synchronously.
+        // Drop our own managed scope admissions before that callback can wait for them.
+        EndpointLease?.Dispose();
+        Lifetime?.Dispose();
+        EndpointLease = null;
+        Lifetime = null;
         Sink.Dispose();
     }
 
@@ -170,6 +196,7 @@ public sealed class PluginSlotCancellation : IDisposable
 internal class ServiceEndpoint(RegisteredServices services, PluginServiceScope root, IEnumerable<BindRequest> authorized)
     : PluginEndpoint(services.Catalog.ProviderId, root, authorized)
 {
+    internal HostAdmissionRegistry Admissions { get; } = new();
     internal override Instance Bind(Lease invocation, object ownerScope, BindRequest request)
     {
         using var chain = PluginServiceCall.EnterIncoming(invocation);

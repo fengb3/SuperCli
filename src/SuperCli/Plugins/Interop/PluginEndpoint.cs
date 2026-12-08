@@ -16,6 +16,7 @@ public abstract unsafe class PluginEndpoint
     private static readonly ConcurrentDictionary<ulong, PluginEndpoint> InstanceOwners = new();
     private static long connectionSequence;
     private static readonly Mgmt* Management = CreateManagement();
+    internal static Mgmt* ManagementTable => Management;
 
     private readonly object gate = new();
     private readonly AsyncLocal<Node?> currentCleanup = new();
@@ -105,6 +106,7 @@ public abstract unsafe class PluginEndpoint
         internal readonly Node[] Nodes;
         internal bool Released;
         internal HashSet<ulong>? Operations;
+        internal BindingToken[]? Bindings;
         public ulong Chain { get; }
         public ulong Scope { get; }
         public ulong PeerScope { get; }
@@ -158,7 +160,7 @@ public abstract unsafe class PluginEndpoint
     }
 
     private static ObjectDisposedException ClosedHandle() => new("Plugin handle");
-    private static PluginEndpoint Find(ulong id) => Connections.TryGetValue(id, out var value) ? value : throw ClosedHandle();
+    internal static PluginEndpoint Find(ulong id) => Connections.TryGetValue(id, out var value) ? value : throw ClosedHandle();
     private Node Scope(ulong id) => id == 0 ? root : scopes.TryGetValue(id, out var scope) ? scope : throw ClosedHandle();
     private Node Bound(ulong id) => instances.TryGetValue(id, out var value) ? value : throw ClosedHandle();
 
@@ -166,12 +168,15 @@ public abstract unsafe class PluginEndpoint
     public static Lease Acquire(ulong instance, string contractId, Call* call)
     {
         ValidateCall(call);
+        var path = BindingPath.Read(call);
         if (!InstanceOwners.TryGetValue(instance, out var owner)) throw ClosedHandle();
         lock (owner.gate)
         {
             var node = owner.Bound(instance);
             if (node.Contract != contractId) throw new PluginConfigurationException("Plugin instance contract mismatch.");
-            return owner.Enter(*call, node);
+            var lease = owner.Enter(*call, node);
+            lease.Bindings = path;
+            return lease;
         }
     }
 
@@ -208,6 +213,16 @@ public abstract unsafe class PluginEndpoint
     internal Lease EnterScope(Call call)
     {
         lock (gate) return Enter(call, Scope(call.Scope));
+    }
+
+    internal Lease EnterHostCall(Call call, ulong owner, bool inherited)
+    {
+        lock (gate)
+        {
+            // A reverse call can only inherit an ID previously admitted on this connection.
+            if (inherited && !chainScopes.ContainsKey(call.Chain)) throw ClosedHandle();
+            return Enter(call, Scope(owner));
+        }
     }
 
     // Must hold gate. A lease covers both the binding owner's scope and the invocation scope.
@@ -404,10 +419,12 @@ public abstract unsafe class PluginEndpoint
             if (!owner.authorized.TryGetValue(parsed.ExportId ?? "", out var allowed) || allowed != parsed)
                 throw new PluginConfigurationException("Plugin export is not authorized or has a mismatched fingerprint.");
             Node parent;
+            var path = BindingPath.Read(call);
             lock (owner.gate)
             {
                 parent = owner.Scope(scope);
                 lease = owner.Enter(*call, parent);
+                lease.Bindings = path;
             }
             var instance = owner.Bind(lease, parent.Value, parsed);
             try

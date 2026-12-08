@@ -12,6 +12,7 @@ public static class PluginInvocation
         Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand)
     {
         var registered = catalog.Reconcile(services);
+        if (offers.Exports.Length != 0) HostCallAdmission.Validate(host);
         var scopes = new ScopeDirectory();
         CommandEndpoint? endpoint = null;
         IServiceCollection snapshot = new ServiceCollection();

@@ -109,7 +109,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
             var offers = session.HostServices.Offers(plugin.Manifest.Imports.Select(i => i.ContractId));
             scopes = session.scopes;
             var local = new ServiceEndpoint(session.HostServices, scopes.Root, offers.Select(o => new BindRequest(o.ContractId, o.Fingerprint, o.ExportId)));
-            host = local.Publish();
+            host = offers.Length == 0 ? local.Publish() : HostCallAdmission.Publish(local);
             try { Channel = new(local, host, session.connect(plugin, host, new(offers, session.validateScopes))); }
             catch { Close(host); throw; }
         }
@@ -194,10 +194,12 @@ internal sealed class PluginCallChain : IDisposable
     internal PluginServiceScope? Scope { get; }
     private readonly IDisposable? scopeAdmission;
     private readonly IDisposable? applicationAdmission;
+    private readonly IDisposable? bindingPath;
 
-    internal PluginCallChain(IServiceProvider services, PluginEndpoint.Lease? incoming = null, PluginServiceScope? scope = null)
+    internal PluginCallChain(IServiceProvider services, PluginEndpoint.Lease? incoming = null, PluginServiceScope? scope = null,
+        ulong? chain = null)
     {
-        Id = incoming?.Chain ?? PluginIds.Next();
+        Id = incoming?.Chain ?? chain ?? PluginIds.Next();
         Services = services;
         Incoming = incoming;
         Scope = incoming?.ScopeValue as PluginServiceScope ?? scope;
@@ -207,6 +209,7 @@ internal sealed class PluginCallChain : IDisposable
             try { scopeAdmission = Scope.Enter(Id); }
             catch { applicationAdmission?.Dispose(); throw; }
         }
+        if (incoming != null) bindingPath = BindingPath.Install(incoming.Bindings);
         Active.Value = this;
     }
 
@@ -214,6 +217,7 @@ internal sealed class PluginCallChain : IDisposable
     {
         ended = true;
         Active.Value = previous;
+        bindingPath?.Dispose();
         scopeAdmission?.Dispose();
         applicationAdmission?.Dispose();
     }

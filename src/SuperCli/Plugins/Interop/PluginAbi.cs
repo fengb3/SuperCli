@@ -120,7 +120,8 @@ public static unsafe class PluginAbi
     {
         CheckHeader(call, (uint)sizeof(Call));
         Require(call->Chain != 0 && call->Deliver != null && call->IsCancelled != null &&
-            (call->Flags & ~1u) == 0 && call->Reserved == 0, "Invalid plugin call context.");
+            (call->Flags & ~(1u | BindingPath.Present)) == 0 && call->Reserved == 0, "Invalid plugin call context.");
+        if ((call->Flags & BindingPath.Present) != 0) CheckHeader(call, (uint)sizeof(ServiceCallFrame));
     }
 
     public static void ValidateEndpoint(Endpoint* endpoint)
@@ -179,14 +180,15 @@ public static unsafe class PluginAbi
         ValidateCall(context);
         ValidateRequest(request);
         using var error = new PluginCallSink();
-        var call = error.ForwardCancellation(*context);
+        using var path = new BindingPath.Buffer();
+        var frame = path.Frame(error.ForwardCancellation(*context));
         var json = JsonSerializer.SerializeToUtf8Bytes(request, WireJson.Default.BindRequest);
         Binding binding = default;
         int status;
         fixed (byte* data = json)
         {
             var buffer = new Slice { Data = data, Count = json.Length };
-            status = peer.Table->Bind(peer.Connection, owner, &buffer, &call, &binding);
+            status = peer.Table->Bind(peer.Connection, owner, &buffer, &frame.Context, &binding);
         }
         try
         {
@@ -197,7 +199,7 @@ public static unsafe class PluginAbi
         catch when (status == Success)
         {
             // A successful Bind transferred its handle even when its advertised contract is unusable.
-            if (binding.Instance != 0) peer.Table->Release(peer.Connection, binding.Instance, &call);
+            if (binding.Instance != 0) peer.Table->Release(peer.Connection, binding.Instance, &frame.Context);
             throw;
         }
     }
@@ -401,9 +403,18 @@ public sealed unsafe class PluginCallSink : IDisposable
 internal static class PluginIds
 {
     private static long last;
-    internal static ulong Next()
+    internal static ulong Next() => Next(ref last);
+
+    internal static ulong Next(ref long counter)
     {
-        long value = Interlocked.Increment(ref last);
-        return value > 0 ? (ulong)value << 1 : throw new InvalidOperationException("Plugin handle space exhausted.");
+        long previous = Volatile.Read(ref counter);
+        while (previous < long.MaxValue)
+        {
+            long value = previous + 1;
+            long observed = Interlocked.CompareExchange(ref counter, value, previous);
+            if (observed == previous) return (ulong)value << 1;
+            previous = observed;
+        }
+        throw new InvalidOperationException("Plugin handle space exhausted.");
     }
 }

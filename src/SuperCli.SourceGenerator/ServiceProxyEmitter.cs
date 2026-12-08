@@ -116,8 +116,8 @@ internal static class ServiceProxyEmitter
     private static void EmitSend(StringBuilder code, ServiceContractModel model, ServiceSlot slot, int index)
     {
         code.AppendLine($"        using var invocation = binding.Enter({(slot.HasCancellationToken ? "p" + slot.Parameters.Length : "")});")
-            .AppendLine("        var context = invocation.Context;");
-        var args = new List<string> { "invocation.Instance", "&context" };
+            .AppendLine("        var frame = invocation.CreateFrame();");
+        var args = new List<string> { "invocation.Instance", "&frame.Context" };
         var pins = new List<string>();
         for (int i = 0; i < slot.Parameters.Length; i++)
         {

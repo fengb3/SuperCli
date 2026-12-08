@@ -39,6 +39,11 @@ public sealed class PluginServiceScope : IAsyncDisposable
         return new Admission(this, chain);
     }
 
+    internal void CheckOpen(ulong chain)
+    {
+        lock (gate) ObjectDisposedException.ThrowIf(closed != null && !chains.ContainsKey(chain), this);
+    }
+
     internal bool ContainsChain(ulong chain)
     {
         lock (gate) return chains.ContainsKey(chain);

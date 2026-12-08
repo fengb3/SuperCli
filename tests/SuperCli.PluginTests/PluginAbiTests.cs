@@ -18,16 +18,74 @@ public sealed unsafe class PluginAbiTests
         Layout<ConnectIn>(56, ("Header", 0), ("ExpectedCatalogSha256", 8), ("Host", 40), ("HostOffers", 48));
         Layout<Mgmt>(64, ("Header", 0), ("OpenScope", 8), ("CloseScope", 16), ("Bind", 24),
             ("Release", 32), ("Execute", 40), ("Cancel", 48), ("Close", 56));
+        Layout<HostCallAdmission.Management>(80, ("Base", 0), ("Enter", 64), ("Leave", 72));
+        Layout<HostCallAdmission.Ticket>(16, ("Id", 0), ("Chain", 8));
         Layout<Binding>(32, ("Header", 0), ("Instance", 8), ("Table", 16), ("TableBytes", 24), ("Reserved", 28));
         Layout<ContractTable>(40, ("Header", 0), ("ContractSha256", 8));
         Layout<Call>(64, ("Header", 0), ("Chain", 8), ("Scope", 16), ("Operation", 24), ("SinkId", 32),
             ("Deliver", 40), ("IsCancelled", 48), ("Flags", 56), ("Reserved", 60));
+        Layout<ServiceCallFrame>(80, ("Context", 0), ("Path", 64), ("Count", 72), ("Reserved", 76));
+        Assert.Equal(16, sizeof(BindingToken));
+    }
+
+    [Theory]
+    [InlineData("base")]
+    [InlineData("enter")]
+    [InlineData("leave")]
+    public void ReverseCallAdmissionRejectsIncompleteExtension(string fault)
+    {
+        var endpoint = new Provider().Publish();
+        HostCallAdmission.Management table = default;
+        table.Base = *endpoint.Table;
+        table.Base.Header.ByteSize = fault == "base" ? (uint)sizeof(Mgmt) : (uint)sizeof(HostCallAdmission.Management);
+        if (fault != "enter") table.Enter = (delegate* unmanaged[Cdecl]<ulong, ulong, ulong, ulong, Call*, HostCallAdmission.Ticket*, int>)1;
+        if (fault != "leave") table.Leave = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)1;
+        var candidate = endpoint;
+        candidate.Table = &table.Base;
+        Assert.Throws<PluginConfigurationException>(() => HostCallAdmission.Validate(candidate));
+        using var sink = new PluginCallSink();
+        var call = sink.CreateCall();
+        Assert.Equal(0, endpoint.Table->Close(endpoint.Connection, &call));
+    }
+
+    [Theory]
+    [InlineData("short")]
+    [InlineData("null")]
+    [InlineData("count")]
+    [InlineData("reserved")]
+    public void InvalidBindingAncestryIsRejectedBeforeBusinessCode(string fault)
+    {
+        using var sink = new PluginCallSink();
+        var frame = new ServiceCallFrame { Context = sink.CreateCall(), Count = 1 };
+        var token = BindingToken.Create();
+        frame.Path = &token;
+        frame.Context.Header = Header.For<ServiceCallFrame>();
+        frame.Context.Flags |= BindingPath.Present;
+        switch (fault)
+        {
+            case "short": frame.Context.Header = Header.For<Call>(); break;
+            case "null": frame.Path = null; break;
+            case "count": frame.Count = int.MaxValue; break;
+            case "reserved": frame.Reserved = 1; break;
+        }
+        ServiceCallFrame* pointer = &frame;
+        Assert.Throws<PluginConfigurationException>(() => BindingPath.Read(&pointer->Context));
     }
 
     private static void Layout<T>(int size, params (string Name, int Offset)[] fields) where T : unmanaged
     {
         Assert.Equal(size, sizeof(T));
         foreach (var field in fields) Assert.Equal(field.Offset, Marshal.OffsetOf<T>(field.Name).ToInt32());
+    }
+
+    [Fact]
+    public void HostIssuerDoesNotWrapOrReuseIdsAfterExhaustion()
+    {
+        long counter = long.MaxValue - 1;
+        Assert.Equal(ulong.MaxValue - 1, PluginIds.Next(ref counter));
+        Assert.Throws<InvalidOperationException>(() => PluginIds.Next(ref counter));
+        Assert.Throws<InvalidOperationException>(() => PluginIds.Next(ref counter));
+        Assert.Equal(long.MaxValue, counter);
     }
     private static readonly string Digest = new('a', 64);
     private static readonly BindRequest Request = new("contract", Digest, "export");
