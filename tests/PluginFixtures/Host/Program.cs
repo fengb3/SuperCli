@@ -23,7 +23,7 @@ try
             Console.Error.WriteLine(e.Message);
         }
     }
-    await using var app = builder.Build();
+    await using var app = builder.Build(new ServiceProviderOptions { ValidateScopes = true });
     return await app.RunAsync(args);
 }
 catch (PluginConfigurationException e)
@@ -32,9 +32,9 @@ catch (PluginConfigurationException e)
     return 1;
 }
 
-internal sealed class CommandJob : IJob
+internal sealed class CommandJob(CommandExecuteContext context) : IJob
 {
-    public string Id => "cli";
+    public string Id => context.OutputFormat;
     public int Count { get; private set; }
     public int Increment() => ++Count;
 }

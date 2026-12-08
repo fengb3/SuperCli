@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -13,6 +14,17 @@ namespace SuperCli.PluginTests;
 [Collection("Published plugins")]
 public sealed class PluginPackageTests(PublishedPluginFixture fixture)
 {
+    [Theory]
+    [InlineData("WINDOWS", true)]
+    [InlineData("LINUX", true)]
+    [InlineData("OSX", false)]
+    [InlineData("FREEBSD", false)]
+    public void ModuleVisibilityUsesSupportedPlatforms(string platform, bool expected)
+    {
+        var target = OSPlatform.Create(platform);
+        Assert.Equal(expected, FixtureWorker.ModuleVisibility.Supports(os => os == target));
+    }
+
     [Fact]
     public void PackagedServiceConsumersProcessTwoJobsAfterInstallation()
     {
@@ -26,6 +38,9 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
             var result = DotNet(worker, Path.Combine(output, "WorkerHost.dll"), scenario);
             result.EnsureSuccess();
             Assert.Contains($"PASS {scenario}", result.Stdout);
+            Assert.Contains(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()
+                ? "module-enumeration=observed"
+                : "module-enumeration=unsupported", result.Stdout);
         }
         Run("empty");
         fixture.VerifyRestoredCandidates(worker, "SuperCli");

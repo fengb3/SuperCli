@@ -18,6 +18,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <ProjectReference Include="..\..\src\SuperCli\SuperCli.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="../PluginFixtures/WorkerHost/ModuleVisibility.cs" Link="Fixtures/ModuleVisibility.cs" />
   </ItemGroup>
 
 </Project>

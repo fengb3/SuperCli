@@ -236,7 +236,7 @@ $docRun = Invoke-Checked "$docWorkerOut/WorkerHost.exe" @("$docWorkerOut/plugins
 Assert-Equal $docRun.stdout.TrimEnd() (@('0','0') -join [Environment]::NewLine)
 function Test-Worker([string]$Dir, [string]$Scenario) {
     $result = Invoke-Checked (Join-Path $Dir 'WorkerHost.exe') @($Scenario)
-    Assert-Contains $result.stdout @('resolved-unloaded',"PASS $Scenario")
+    Assert-Contains $result.stdout @('module-enumeration=observed',"PASS $Scenario")
     Assert-Equal $result.stderr ''
     if ($Scenario -eq 'scope-drain') {
         Assert-Equal ([regex]::Matches($result.stdout, '(?m)^disposed-A/1\r?$').Count) 1
@@ -281,7 +281,7 @@ foreach ($name in 'ExporterA','ExporterB') {
     }
     foreach ($dir in $flavors) {
         Install-Plugin $out $dir $name
-        if ($isA) { Test-Average $dir } else { Assert-Command $dir @('reports','count') 'host job cli count 1' }
+        if ($isA) { Test-Average $dir } else { Assert-Command $dir @('reports','count','--output','markdown') 'host job markdown count 1' }
     }
 }
 
@@ -413,8 +413,8 @@ foreach ($dir in $flavors) {
     $result = Run-Host $dir @('--help') 0 $recover
     Assert-Equal $result.stdout $priorHelp
     Assert-Contains $result.stderr @('Unsupported schemaVersion=1, abiVersion=1')
-    $result = Run-Host $dir @('reports','count') 0 $recover
-    Assert-Equal $result.stdout.TrimEnd() 'host job cli count 1'
+    $result = Run-Host $dir @('reports','count','--output','markdown') 0 $recover
+    Assert-Equal $result.stdout.TrimEnd() 'host job markdown count 1'
     Assert-Contains $result.stderr @('Unsupported schemaVersion=1, abiVersion=1')
 }
 

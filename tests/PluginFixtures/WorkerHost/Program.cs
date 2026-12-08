@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using FixtureWorker;
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -26,8 +26,9 @@ var provider = first.ServiceProvider;
 var reports = provider.GetServices<IReport>().ToArray();
 var targets = provider.GetKeyedServices<ITarget>("format").ToArray();
 var exchange = provider.GetService<IExchange>();
-Require(!Loaded("ExporterA") && !Loaded("ExporterB"), "proxy resolution loaded a module");
-Console.WriteLine("resolved-unloaded");
+ModuleVisibility.Expect("ExporterA", loaded: false);
+ModuleVisibility.Expect("ExporterB", loaded: false);
+Console.WriteLine(ModuleVisibility.Supported ? "module-enumeration=observed" : "module-enumeration=unsupported");
 
 if (scenario == "empty")
 {
@@ -40,12 +41,14 @@ else if (scenario == "mismatch")
     try { _ = exchange!.Echo(new Batch([new Item("before bind")])); throw new Exception("incompatible DTO accepted"); }
     catch (PluginConfigurationException e) when (e.Message.Contains("mismatched fingerprint", StringComparison.Ordinal))
     { Console.WriteLine(e.Message); }
-    Require(!Loaded("ExporterA") && provider.GetRequiredService<Gate>().Creations == 0, "incompatible business code ran");
+    ModuleVisibility.Expect("ExporterA", loaded: false);
+    Require(provider.GetRequiredService<Gate>().Creations == 0, "incompatible business code ran");
 }
 else if (scenario == "one")
 {
-    Require(reports.Length == 1 && reports[0].Write("one") == "A/one/1/1" && Loaded("ExporterA"), "first installation");
-    Require(!Loaded("ExporterB"), "absent exporter B loaded");
+    Require(reports.Length == 1 && reports[0].Write("one") == "A/one/1/1", "first installation");
+    ModuleVisibility.Expect("ExporterA", loaded: true);
+    ModuleVisibility.Expect("ExporterB", loaded: false);
 }
 else if (scenario == "scope-drain")
 {
@@ -64,12 +67,14 @@ else if (scenario == "scope-drain")
 else if (scenario == "jobs")
 {
     Require(reports.Length == 2 && targets.Length == 3 && exchange != null, "missing exports");
-    Require(targets[0].Name == "A.first" && Loaded("ExporterA") && !Loaded("ExporterB"), "first call loaded the wrong modules");
+    Require(targets[0].Name == "A.first", "unexpected first keyed target");
+    ModuleVisibility.Expect("ExporterA", loaded: true);
+    ModuleVisibility.Expect("ExporterB", loaded: false);
     Require(targets.Select(x => x.Name).SequenceEqual(["A.first","A.second","B.last"]), "keyed order");
     Require(provider.GetRequiredKeyedService<ITarget>("format").Name == "B.last" &&
         provider.GetRequiredKeyedService<ITarget>("Format").Name == "A.upper" &&
         provider.GetKeyedService<ITarget>("FORMAT") == null, "ordinal keys");
-    Require(Loaded("ExporterA") && Loaded("ExporterB"), "first calls did not load both plugins");
+    ModuleVisibility.Expect("ExporterB", loaded: true);
     var gate = provider.GetRequiredService<Gate>();
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -150,13 +155,6 @@ else throw new ArgumentException(scenario);
 
 if (scenario is not ("jobs" or "scope-drain")) await first.DisposeAsync();
 Console.WriteLine($"PASS {scenario}");
-
-static bool Loaded(string name)
-{
-    using var process = Process.GetCurrentProcess();
-    return process.Modules.Cast<ProcessModule>().Any(m =>
-        string.Equals(Path.GetFileNameWithoutExtension(m.FileName), name, StringComparison.OrdinalIgnoreCase));
-}
 
 static void Require(bool ok, string message)
 {
