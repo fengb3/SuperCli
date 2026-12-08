@@ -213,6 +213,38 @@ public class ServiceRegistrationTests
     }
 
     [Theory]
+    [InlineData("null", true)]
+    [InlineData("method = typeof(Services).GetMethod(nameof(ImportService))", false)]
+    public void ReportsMultiDeclaratorReflectionWhenOtherInitializersPreserveTheMethod(string other, bool detected)
+    {
+        var source = $$"""
+            #nullable enable
+            using System;
+            using System.Reflection;
+            using SuperCli;
+            public static class Services
+            {
+                public static void ImportService<T>() { }
+
+                public static void Configure(Type contract)
+                {
+                    MethodInfo? method = typeof(ServiceRegistration).GetMethod(nameof(ServiceRegistration.ImportService)),
+                        other = {{other}};
+                    method!.MakeGenericMethod(contract);
+                }
+            }
+            """;
+
+        var fixture = new GeneratorFixture([source]);
+        Assert.DoesNotContain(fixture.Compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostics = fixture.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (detected)
+            AssertAt(Assert.Single(diagnostics), "SCGEN201", "method!.MakeGenericMethod(contract)");
+        else
+            Assert.Empty(diagnostics);
+    }
+
+    [Theory]
     [InlineData("""
         method = typeof(Services).GetMethod(nameof(ImportService));
         method.MakeGenericMethod(contract);

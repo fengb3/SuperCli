@@ -208,9 +208,9 @@ internal static class ServiceRegistrationScanner
 
             if (operation is not ILocalReferenceOperation reference ||
                 reference.Local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(token)
-                    is not VariableDeclaratorSyntax { Initializer: { } initializer } ||
+                    is not VariableDeclaratorSyntax { Initializer: { } initializer } declarator ||
                 initializer.SpanStart >= reference.Syntax.SpanStart ||
-                !IsUnchangedLocalAtUse(reference, initializer, model) ||
+                !IsUnchangedLocalAtUse(reference, declarator, model) ||
                 model.GetOperation(initializer, token) is not IVariableInitializerOperation boundInitializer)
                 return operation;
 
@@ -230,10 +230,21 @@ internal static class ServiceRegistrationScanner
     }
 
     private static bool IsUnchangedLocalAtUse(ILocalReferenceOperation reference,
-        EqualsValueClauseSyntax initializer, SemanticModel model)
+        VariableDeclaratorSyntax declarator, SemanticModel model)
     {
-        var declaration = initializer.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>();
-        if (declaration is not { Parent: BlockSyntax block, Declaration.Variables.Count: 1 }) return false;
+        if (declarator.Parent?.Parent is not LocalDeclarationStatementSyntax { Parent: BlockSyntax block } declaration)
+            return false;
+
+        // A later declarator in the same statement can write the local before the next statement starts.
+        var variables = declaration.Declaration.Variables;
+        foreach (var following in variables.Skip(variables.IndexOf(declarator) + 1))
+        {
+            if (following.Initializer is not { Value: { } value }) continue;
+            var initializerFlow = model.AnalyzeDataFlow(value);
+            if (initializerFlow is not { Succeeded: true } ||
+                initializerFlow.WrittenInside.Contains(reference.Local, SymbolEqualityComparer.Default))
+                return false;
+        }
 
         var next = block.Statements.IndexOf(declaration) + 1;
         if (next == block.Statements.Count) return true;
