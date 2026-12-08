@@ -43,6 +43,12 @@ public sealed class CommandGenerator : IIncrementalGenerator
         {
             foreach (var diagnostic in catalog.Diagnostics)
                 spc.ReportDiagnostic(diagnostic);
+            foreach (var group in catalog.Imports.Concat(catalog.Exports).GroupBy(r => r.ContractId))
+            {
+                var model = ServiceContractModel.Create(group.First().Contract, spc);
+                if (model != null)
+                    spc.AddSource(model.GeneratedName + ".g.cs", SourceText.From(ServiceCodecEmitter.Emit(model), Encoding.UTF8));
+            }
         });
 
         var commandClasses = context.SyntaxProvider
