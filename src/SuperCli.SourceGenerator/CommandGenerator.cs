@@ -38,6 +38,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        var serviceRegistrations = ServiceRegistrationScanner.CreateProvider(context);
+        context.RegisterSourceOutput(serviceRegistrations, static (spc, catalog) =>
+        {
+            foreach (var diagnostic in catalog.Diagnostics)
+                spc.ReportDiagnostic(diagnostic);
+        });
+
         var commandClasses = context.SyntaxProvider
             .CreateSyntaxProvider(
                 predicate: static (node, _) => node is ClassDeclarationSyntax { AttributeLists.Count: > 0 },
