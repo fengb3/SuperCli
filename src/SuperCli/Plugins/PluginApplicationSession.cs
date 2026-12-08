@@ -16,27 +16,54 @@ public sealed class PluginApplicationSession : IAsyncDisposable
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource? closed;
     private int active;
+    private readonly ScopeDirectory scopes;
+    private readonly bool validateScopes;
+    private readonly Func<PluginRegistration, Endpoint, HostOffers, Endpoint> connect;
     internal RegisteredServices HostServices { get; }
     internal PluginRegistration[] Providers { get; }
     public IServiceProvider Services => root;
     public PluginCommandTree? Commands { get; }
 
     internal PluginApplicationSession(HostCommandCatalog? commands, PluginRegistration[] providers,
-        RegisteredServices hostServices, IServiceCollection registrations)
+        RegisteredServices hostServices, IEnumerable<ServiceDescriptor> registrations, ServiceProviderOptions? options = null,
+        Func<PluginRegistration, Endpoint, HostOffers, Endpoint>? connect = null)
     {
         Providers = providers;
         HostServices = hostServices;
+        this.connect = connect ?? NativePluginExecutor.Connect;
+        validateScopes = options?.ValidateScopes == true;
+        scopes = new() { Application = this };
         Commands = commands == null ? null : new PluginCommandTree(commands, providers, this);
-        root = registrations.BuildServiceProvider();
+        IServiceCollection snapshot = new ServiceCollection();
+        foreach (var descriptor in registrations) snapshot.Add(descriptor);
+        foreach (var provider in providers.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal))
+        {
+            var offers = provider.Manifest.Exports.Select(e => new Offer(e.ContractId, e.Fingerprint, e.ExportId, e.Key, e.Name, e.Lifetime));
+            hostServices.AddImports(snapshot, offers, (sp, import, offer) =>
+                new(scopes.Find(sp), () => GetConnection(provider).Channel, import, offer, provider.Manifest.Id));
+        }
+        root = snapshot.BuildServiceProvider(options ?? new());
+        scopes.AttachRoot(root);
     }
 
     public static IDisposable EnterLocalCommand(IServiceProvider services) => new PluginCallChain(services);
 
-    public Run EnterRun()
+    public PluginServiceScope CreateAsyncScope()
+    {
+        using var admission = EnterRun();
+        return scopes.Create();
+    }
+
+    public Run EnterRun() => EnterUse(false);
+
+    internal PluginServiceScope? BorrowCommandScope(IServiceProvider provider) =>
+        scopes.Owns(provider) ? null : new(scopes, provider, null, 0);
+
+    internal Run EnterUse(bool nested)
     {
         lock (gate)
         {
-            ObjectDisposedException.ThrowIf(closed != null, this);
+            ObjectDisposedException.ThrowIf(closed != null && (!nested || active == 0), this);
             active++;
             return new Run(this);
         }
@@ -46,6 +73,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
     {
         private PluginApplicationSession? session;
         internal Run(PluginApplicationSession owner) => session = owner;
+        public PluginServiceScope CreateAsyncScope() => session!.scopes.Create();
 
         public Task<int> DispatchAsync(IServiceProvider services, CommandExecuteContext context,
             string[] args, CancellationToken token, Action? validateRequired) =>
@@ -70,60 +98,39 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         }
     }
 
-    internal sealed class HostEndpoint(string id, IServiceProvider root, Offer[] offers)
-        : PluginEndpoint(id, root, offers.Select(o => new BindRequest(o.ContractId, o.Fingerprint, o.ExportId)));
-
     internal sealed unsafe class Connection : IDisposable
     {
-        internal HostEndpoint Local { get; }
-        internal Endpoint Peer { get; }
+        internal ServiceChannel Channel { get; }
+        private readonly ScopeDirectory scopes;
         private readonly Endpoint host;
 
         internal Connection(PluginApplicationSession session, PluginRegistration plugin)
         {
             var offers = session.HostServices.Offers(plugin.Manifest.Imports.Select(i => i.ContractId));
-            Local = new HostEndpoint(session.HostServices.Catalog.ProviderId, session.Services, offers);
-            host = Local.Publish();
-            try { Peer = NativePluginExecutor.Connect(plugin, host, new(offers, false)); }
+            scopes = session.scopes;
+            var local = new ServiceEndpoint(session.HostServices, scopes.Root, offers.Select(o => new BindRequest(o.ContractId, o.Fingerprint, o.ExportId)));
+            host = local.Publish();
+            try { Channel = new(local, host, session.connect(plugin, host, new(offers, session.validateScopes))); }
             catch { Close(host); throw; }
         }
 
         internal int Execute(PluginCallChain chain, byte[] request, CancellationToken token)
         {
             using var sink = new PluginCallSink(token);
-            var opening = sink.CreateCall(chain: chain.Id);
-            ulong local = Local.ReserveScope(chain.Services);
-            ulong remote = 0;
-            try
+            var scope = chain.Scope ?? scopes.Find(chain.Services);
+            using var tracking = scope.Enter(chain.Id);
+            var pair = scope.Pair(Channel);
+            var call = sink.CreateCall(pair.Local, chain.Id);
+            using var admission = Channel.Local.EnterScope(call);
+            call.Scope = pair.Remote;
+            var peer = Channel.Peer;
+            fixed (byte* data = request)
             {
-                ulong output = 0;
-                int status = Peer.Table->OpenScope(Peer.Connection, local, &opening, &output);
-                if (status == Success) remote = output;
-                sink.ThrowIfFailed(status);
-                Local.PairScope(local, remote);
-                var call = sink.CreateCall(local, opening.Chain);
-                using var admission = Local.EnterScope(call);
-                call.Scope = remote;
-                fixed (byte* data = request)
-                {
-                    var bytes = new Slice { Data = data, Count = request.Length };
-                    int exit = 0;
-                    sink.ThrowIfFailed(Peer.Table->Execute(Peer.Connection, remote, &bytes, &call, &exit));
-                    return exit;
-                }
+                var bytes = new Slice { Data = data, Count = request.Length };
+                int exit = 0;
+                sink.ThrowIfFailed(peer.Table->Execute(peer.Connection, pair.Remote, &bytes, &call, &exit));
+                return exit;
             }
-            finally
-            {
-                try { if (remote != 0) CloseScope(Peer, remote); }
-                finally { CloseScope(host, local); }
-            }
-        }
-
-        private static void CloseScope(Endpoint endpoint, ulong scope)
-        {
-            using var sink = new PluginCallSink();
-            var call = sink.CreateCall();
-            sink.ThrowIfFailed(endpoint.Table->CloseScope(endpoint.Connection, scope, &call));
         }
 
         private static void Close(Endpoint endpoint)
@@ -135,7 +142,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
 
         public void Dispose()
         {
-            try { Close(Peer); }
+            try { Close(Channel.Peer); }
             finally { Close(host); }
         }
     }
@@ -157,12 +164,17 @@ public sealed class PluginApplicationSession : IAsyncDisposable
     {
         var errors = new List<Exception>();
         await drained.Task.ConfigureAwait(false);
+        foreach (var scope in scopes.Children)
+        {
+            try { await scope.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { errors.Add(ex); }
+        }
         foreach (var entry in connections.Values)
         {
             try { if (entry.IsValueCreated) entry.Value.Dispose(); }
             catch (Exception ex) { errors.Add(ex); }
         }
-        try { await root.DisposeAsync().ConfigureAwait(false); }
+        try { await scopes.Root.DisposeAsync().ConfigureAwait(false); await root.DisposeAsync().ConfigureAwait(false); }
         catch (Exception ex) { errors.Add(ex); }
         if (errors.Count == 0) completion.TrySetResult();
         else completion.TrySetException(errors);
@@ -179,12 +191,22 @@ internal sealed class PluginCallChain : IDisposable
     internal ulong Id { get; }
     internal IServiceProvider Services { get; }
     internal PluginEndpoint.Lease? Incoming { get; }
+    internal PluginServiceScope? Scope { get; }
+    private readonly IDisposable? scopeAdmission;
+    private readonly IDisposable? applicationAdmission;
 
-    internal PluginCallChain(IServiceProvider services, PluginEndpoint.Lease? incoming = null)
+    internal PluginCallChain(IServiceProvider services, PluginEndpoint.Lease? incoming = null, PluginServiceScope? scope = null)
     {
         Id = incoming?.Chain ?? PluginIds.Next();
         Services = services;
         Incoming = incoming;
+        Scope = incoming?.ScopeValue as PluginServiceScope ?? scope;
+        if (incoming != null && Scope != null)
+        {
+            applicationAdmission = Scope.Directory.Application?.EnterUse(Scope.ContainsChain(Id));
+            try { scopeAdmission = Scope.Enter(Id); }
+            catch { applicationAdmission?.Dispose(); throw; }
+        }
         Active.Value = this;
     }
 
@@ -192,5 +214,7 @@ internal sealed class PluginCallChain : IDisposable
     {
         ended = true;
         Active.Value = previous;
+        scopeAdmission?.Dispose();
+        applicationAdmission?.Dispose();
     }
 }

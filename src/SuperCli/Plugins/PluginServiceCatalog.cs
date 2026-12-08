@@ -9,8 +9,14 @@ namespace SuperCli.Plugins;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class PluginServiceCatalog(string providerId, PluginServiceCatalog.Import[] imports, PluginServiceCatalog.Export[] exports)
 {
-    public sealed record Import(Type Contract, PluginImport Metadata);
-    public sealed record Export(Type Contract, PluginExport Metadata);
+    public sealed record Import(Type Contract, PluginImport Metadata, Func<PluginServiceBinding, object>? Create, int Slots)
+    {
+        public Import(Type contract, PluginImport metadata) : this(contract, metadata, null, 0) { }
+    }
+    public sealed record Export(Type Contract, PluginExport Metadata, Func<object, PluginEndpoint.Instance>? Bind)
+    {
+        public Export(Type contract, PluginExport metadata) : this(contract, metadata, null) { }
+    }
     public string ProviderId { get; } = providerId;
     public Import[] Imports { get; } = imports;
     public Export[] Exports { get; } = exports;
@@ -61,6 +67,34 @@ public sealed class PluginServiceCatalog(string providerId, PluginServiceCatalog
 
 internal sealed record RegisteredServices(PluginServiceCatalog Catalog, Dictionary<string, ServiceExportDeclaration> Exports)
 {
+    internal PluginEndpoint.Instance Bind(IServiceProvider provider, PluginAbi.BindRequest request)
+    {
+        var export = Catalog.Exports.First(e => e.Metadata.ExportId == request.ExportId);
+        var bind = export.Bind ?? throw new PluginConfigurationException($"Rebuild the provider of contract '{request.ContractId}' with typed service support.");
+        return bind(Exports[request.ExportId].Resolve(provider));
+    }
+
+    internal void AddImports(IServiceCollection services, IEnumerable<PluginAbi.Offer> offers,
+        Func<IServiceProvider, PluginServiceCatalog.Import, PluginAbi.Offer, PluginServiceBinding> binding)
+    {
+        var imports = Catalog.Imports.ToDictionary(i => i.Metadata.ContractId, StringComparer.Ordinal);
+        foreach (var offer in offers.OrderBy(o => o.Name, StringComparer.Ordinal).ThenBy(o => o.ExportId, StringComparer.Ordinal))
+        {
+            if (!imports.TryGetValue(offer.ContractId, out var import)) continue;
+            var lifetime = offer.Lifetime switch
+            {
+                "singleton" => ServiceLifetime.Singleton,
+                "scoped" => ServiceLifetime.Scoped,
+                "transient" => ServiceLifetime.Transient,
+                _ => throw new PluginConfigurationException($"Invalid service lifetime '{offer.Lifetime}'.")
+            };
+            var create = import.Create ?? throw new PluginConfigurationException($"Rebuild the consumer of contract '{offer.ContractId}' with typed service support.");
+            object Create(IServiceProvider sp) => create(binding(sp, import, offer));
+            services.Add(offer.Key == null ? new ServiceDescriptor(import.Contract, Create, lifetime)
+                : new ServiceDescriptor(import.Contract, offer.Key, (sp, _) => Create(sp), lifetime));
+        }
+    }
+
     internal PluginAbi.Offer[] Offers(IEnumerable<string> importedContracts)
     {
         var imported = importedContracts.ToHashSet(StringComparer.Ordinal);

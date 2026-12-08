@@ -12,8 +12,18 @@ public static class PluginInvocation
         Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand)
     {
         var registered = catalog.Reconcile(services);
-        var root = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = offers.ValidateScopes });
-        try { return new CommandEndpoint(root, registered, catalogId, host, offers, resolveCommand); }
+        var scopes = new ScopeDirectory();
+        CommandEndpoint? endpoint = null;
+        IServiceCollection snapshot = new ServiceCollection();
+        foreach (var descriptor in services) snapshot.Add(descriptor);
+        registered.AddImports(snapshot, offers.Exports, (sp, import, offer) =>
+            new(scopes.Find(sp), () => endpoint!.Channel, import, offer, "host"));
+        var root = snapshot.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = offers.ValidateScopes });
+        try
+        {
+            scopes.AttachRoot(root);
+            return endpoint = new CommandEndpoint(root, scopes, registered, catalogId, host, offers, resolveCommand);
+        }
         catch
         {
             DisposeProvider(root);
@@ -21,21 +31,27 @@ public static class PluginInvocation
         }
     }
 
-    internal sealed class CommandEndpoint(ServiceProvider root, RegisteredServices services, string catalogId,
+    internal sealed class CommandEndpoint(ServiceProvider root, ScopeDirectory scopes, RegisteredServices services, string catalogId,
         Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolve)
-        : PluginEndpoint(services.Catalog.ProviderId, root, services.Catalog.Exports.Select(e =>
+        : ServiceEndpoint(services, scopes.Root, services.Catalog.Exports.Select(e =>
             new BindRequest(e.Metadata.ContractId, e.Metadata.Fingerprint, e.Metadata.ExportId)))
     {
         internal RegisteredServices Services { get; } = services;
         internal Endpoint Host { get; } = host;
         internal HostOffers Offers { get; } = offers;
-        public override object OpenScope(object root, ulong peerScope) => ((IServiceProvider)root).CreateAsyncScope();
-        public override void CloseScope(object scope) => DisposeProvider((AsyncServiceScope)scope);
-        public override void CloseRoot(object root) => DisposeProvider((ServiceProvider)root);
+        private ServiceChannel? channel;
+        internal ServiceChannel Channel => LazyInitializer.EnsureInitialized(ref channel, () => new(this, Publish(), Host));
+        public override object OpenScope(object root, ulong peerScope) => scopes.Create(peerScope);
+        public override void CloseScope(object scope) => DisposeProvider((PluginServiceScope)scope);
+        public override void CloseRoot(object state)
+        {
+            DisposeProvider(scopes.Root);
+            DisposeProvider(root);
+        }
 
         public override unsafe int Execute(Lease lease, ReadOnlySpan<byte> request, Call call)
         {
-            var provider = ((AsyncServiceScope)lease.ScopeValue).ServiceProvider;
+            var provider = ((PluginServiceScope)lease.ScopeValue).ServiceProvider;
             using var chain = new PluginCallChain(provider, lease);
             return ExecuteRequest(request, PluginId, catalogId, provider, resolve,
                 () => call.IsCancelled(call.SinkId) != 0);

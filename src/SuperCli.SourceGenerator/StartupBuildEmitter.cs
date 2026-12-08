@@ -9,10 +9,11 @@ namespace SuperCli.SourceGenerator;
 
 internal static class StartupBuildEmitter
 {
-    internal sealed class Site(string attribute, bool extension, string? alias)
+    internal sealed class Site(string attribute, bool extension, bool options, string? alias)
     {
         internal string Attribute { get; } = attribute;
         internal bool Extension { get; } = extension;
+        internal bool Options { get; } = options;
         internal string? Alias { get; } = alias;
     }
 
@@ -20,7 +21,9 @@ internal static class StartupBuildEmitter
     {
         if (model.GetSymbolInfo(call, token).Symbol is not IMethodSymbol method) return null;
         method = method.ReducedFrom ?? method;
-        if (!method.IsStatic || method.Parameters.Length != 1 ||
+        bool options = method.Parameters.Length == 2 &&
+            method.Parameters[1].Type.ToDisplayString() == "Microsoft.Extensions.DependencyInjection.ServiceProviderOptions";
+        if (!method.IsStatic || method.Parameters.Length != 1 && !options ||
             method.ContainingType.ToDisplayString() is not ("SuperCli.CliApplication" or "SuperCli.CliApplicationBuilderExtensions") ||
             SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, model.Compilation.Assembly)) return null;
 
@@ -31,14 +34,15 @@ internal static class StartupBuildEmitter
             !SymbolEqualityComparer.Default.Equals(facade.ContainingAssembly, method.ContainingAssembly) ||
             !SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, builder) ||
             !facade.GetMembers("Build").OfType<IMethodSymbol>().Any(m =>
-                m.IsStatic && m.DeclaredAccessibility == Accessibility.Public && m.Parameters.Length == 2 &&
+                m.IsStatic && m.DeclaredAccessibility == Accessibility.Public && m.Parameters.Length == method.Parameters.Length + 1 &&
                 SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, builder) &&
-                SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type, catalog))) return null;
+                (!options || SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type, method.Parameters[1].Type)) &&
+                SymbolEqualityComparer.Default.Equals(m.Parameters.Last().Type, catalog))) return null;
 
 #pragma warning disable RSEXPERIMENTAL002
         var location = model.GetInterceptableLocation(call, token);
         return location == null ? null : new Site(location.GetInterceptsLocationAttributeSyntax(),
-            method.IsExtensionMethod, FacadeAlias(model.Compilation, facade.ContainingAssembly));
+            method.IsExtensionMethod, options, FacadeAlias(model.Compilation, facade.ContainingAssembly));
 #pragma warning restore RSEXPERIMENTAL002
     }
 
@@ -62,7 +66,7 @@ internal static class StartupBuildEmitter
 
     internal static string Emit(ImmutableArray<Site?> sites)
     {
-        var groups = sites.OfType<Site>().GroupBy(s => (s.Alias, s.Extension)).ToArray();
+        var groups = sites.OfType<Site>().GroupBy(s => (s.Alias, s.Extension, s.Options)).ToArray();
         var aliases = groups.Select(g => g.Key.Alias).OfType<string>().Distinct()
             .Select(alias => $"extern alias @{alias};");
         var methods = groups.Select((group, index) =>
@@ -72,8 +76,8 @@ internal static class StartupBuildEmitter
             return $$"""
                 {{string.Join("\n        ", group.Select(site => site.Attribute))}}
                 internal static {{facade}} Build_{{index}}(
-                    {{(group.Key.Extension ? "this " : "")}}global::SuperCli.CliApplicationBuilder builder) =>
-                    {{facade}}.Build(builder, global::SuperCli.GeneratedServiceCatalog.Create());
+                    {{(group.Key.Extension ? "this " : "")}}global::SuperCli.CliApplicationBuilder builder{{(group.Key.Options ? ", global::Microsoft.Extensions.DependencyInjection.ServiceProviderOptions options" : "")}}) =>
+                    {{facade}}.Build(builder, {{(group.Key.Options ? "options, " : "")}}global::SuperCli.GeneratedServiceCatalog.Create());
                 """;
         });
         return $$"""

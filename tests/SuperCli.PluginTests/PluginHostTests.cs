@@ -255,14 +255,20 @@ public sealed class PluginHostTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task EmptyStartupWithServiceRegistrationsUsesReferencedCommandsAndItsOwnCatalog(bool direct, bool friend)
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public async Task EmptyStartupWithServiceRegistrationsUsesReferencedCommandsAndItsOwnCatalog(bool direct, bool friend, bool validated)
     {
         var visibility = friend ? """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Launcher")]""" : "";
         var library = new GeneratorFixture([Local, visibility], assemblyName: "CommandLibrary");
+        var options = "new Microsoft.Extensions.DependencyInjection.ServiceProviderOptions { ValidateScopes = true }";
+        var build = direct ? $"CliApplication.Build(builder{(validated ? ", " + options : "")})" : $"builder.Build({(validated ? options : "")})";
         var startup = new GeneratorFixture([$$"""
             using SuperCli;
             public interface IWorker { void Run(); }
@@ -272,7 +278,7 @@ public sealed class PluginHostTests : IDisposable
                 {
                     var builder = CliApplication.CreateBuilder();
                     if (register) builder.Services.ImportService<IWorker>();
-                    return {{(direct ? "CliApplication.Build(builder)" : "builder.Build()")}}.RunAsync;
+                    return {{build}}.RunAsync;
                 }
             }
             """], assemblyName: "Launcher", dependencies: [library.Compilation.ToMetadataReference()]);

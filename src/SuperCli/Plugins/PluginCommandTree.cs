@@ -189,7 +189,8 @@ public sealed class PluginCommandTree : IAsyncDisposable
         }
 
         validateRequired?.Invoke();
-        using var chain = new PluginCallChain(services);
+        await using var borrowed = session?.BorrowCommandScope(services);
+        using var chain = new PluginCallChain(services, scope: borrowed);
         if (route.Kind == CommandRouteKind.Plugin)
         {
             // The native ABI is synchronous. Let it observe cancellation and return its exit code.
@@ -208,7 +209,7 @@ public sealed class PluginCommandTree : IAsyncDisposable
         if (route.Tree != this || route.Kind != CommandRouteKind.Plugin)
             throw new ArgumentException("Execution requires a plugin command route from this application.", nameof(route));
         using var admission = session!.EnterRun();
-        var scope = session.Services.CreateAsyncScope();
+        var scope = admission.CreateAsyncScope();
         try
         {
             using var chain = new PluginCallChain(scope.ServiceProvider);

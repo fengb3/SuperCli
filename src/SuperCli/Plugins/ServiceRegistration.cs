@@ -83,4 +83,4 @@ public static class ServiceRegistration
 }
 
 internal sealed record ServiceExportDeclaration(Type Contract, string? Key, string? Name,
-    ServiceLifetime Lifetime, Delegate Resolve);
+    ServiceLifetime Lifetime, Func<IServiceProvider, object> Resolve);

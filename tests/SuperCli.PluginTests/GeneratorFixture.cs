@@ -23,14 +23,14 @@ internal sealed class GeneratorFixture
     public ImmutableArray<Diagnostic> Diagnostics { get; }
 
     public GeneratorFixture(string[] sources, bool plugin = false, string? id = null, string version = "2.3",
-        string assemblyName = "MathExtras", params MetadataReference[] dependencies)
+        string assemblyName = "MathExtras", bool allowUnsafe = true, params MetadataReference[] dependencies)
     {
         var options = new Dictionary<string, string> { ["build_property.Version"] = version };
         if (plugin) options["build_property.SuperCliPluginMode"] = "true";
         if (id != null) options["build_property.SuperCliPluginId"] = id;
         var trees = sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, options: ParseOptions, path: $"Commands{i}.cs"));
         var input = CSharpCompilation.Create(assemblyName, trees, References.Concat(dependencies),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: plugin));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new CommandGenerator().AsSourceGenerator()],
             parseOptions: ParseOptions, optionsProvider: new OptionsProvider(options));
         driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);

@@ -85,6 +85,7 @@ public static class CliApplicationBuilderEmitter
 
                 internal CliApplication(PluginApplicationSession session) => _session = session;
                 public ValueTask DisposeAsync() => _session.DisposeAsync();
+                public PluginServiceScope CreateAsyncScope() => _session.CreateAsyncScope();
 
                 public static CliApplicationBuilder CreateBuilder()
                 {
@@ -96,10 +97,16 @@ public static class CliApplicationBuilderEmitter
 
                 public static CliApplication Build(CliApplicationBuilder builder)
                     => CliApplicationBuilderExtensions.Build(builder);
+                public static CliApplication Build(CliApplicationBuilder builder, ServiceProviderOptions options)
+                    => CliApplicationBuilderExtensions.Build(builder, options);
 
                 [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
                 public static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog startup) =>
                     CliApplicationBuilderExtensions.Build(builder, GeneratedServiceCatalog.Create().WithStartup(startup));
+
+                [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+                public static CliApplication Build(CliApplicationBuilder builder, ServiceProviderOptions options, PluginServiceCatalog startup) =>
+                    CliApplicationBuilderExtensions.Build(builder, GeneratedServiceCatalog.Create().WithStartup(startup), options);
 
                 public async Task<int> RunAsync(string[] args)
                 {
@@ -115,7 +122,7 @@ public static class CliApplicationBuilderEmitter
                     {
                         if (_plugins != null)
                         {
-                            await using var invocation = _serviceProvider.CreateAsyncScope();
+                            await using var invocation = run.CreateAsyncScope();
                             var services = invocation.ServiceProvider;
                             var context = services.GetRequiredService<CommandExecuteContext>();
                             var remaining = OutputOptionsParser.ParseAndStrip(args, context, validateEach: true);
@@ -127,7 +134,7 @@ public static class CliApplicationBuilderEmitter
                             var context = _serviceProvider.GetRequiredService<CommandExecuteContext>();
                             var remaining = OutputOptionsParser.ParseAndStrip(args, context);
                             {{staticParse}}
-                            using var scope = _serviceProvider.CreateScope();
+                            await using var scope = run.CreateAsyncScope();
                             return await CommandDispatcher.Dispatch(scope.ServiceProvider, remaining, cts.Token);
                         }
                     }
@@ -172,11 +179,13 @@ public static class CliApplicationBuilderEmitter
                 }
 
                 public static CliApplication Build(this CliApplicationBuilder builder) => Build(builder, GeneratedServiceCatalog.Create());
+                public static CliApplication Build(this CliApplicationBuilder builder, ServiceProviderOptions options) =>
+                    Build(builder, GeneratedServiceCatalog.Create(), options);
 
-                internal static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog catalog)
+                internal static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog catalog, ServiceProviderOptions? options = null)
                 {
                     return new CliApplication(builder.BuildPluginSession(GeneratedCommandCatalog.CreateHostCatalog,
-                        catalog, service => RunServices.TryGetValue(service, out var scoped) ? scoped : service));
+                        catalog, service => RunServices.TryGetValue(service, out var scoped) ? scoped : service, options));
                 }
             }
             """;

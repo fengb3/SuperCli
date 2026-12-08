@@ -21,7 +21,7 @@ public abstract unsafe class PluginEndpoint
     private readonly AsyncLocal<Node?> currentCleanup = new();
     private readonly Node root;
     private readonly Dictionary<ulong, Node> scopes = [];
-    private readonly HashSet<ulong> peerScopes = [];
+    private readonly Dictionary<ulong, ulong> peerScopes = [];
     private readonly Dictionary<ulong, Node> instances = [];
     private readonly Dictionary<ulong, Operation> operations = [];
     private ulong lastOutgoingOperation;
@@ -77,6 +77,7 @@ public abstract unsafe class PluginEndpoint
     public virtual object OpenScope(object root, ulong peerScope) => root;
     public virtual void CloseScope(object scope) { }
     public virtual Instance Bind(object ownerScope, BindRequest request) => throw new PluginConfigurationException("Unknown plugin export.");
+    internal virtual Instance Bind(Lease invocation, object ownerScope, BindRequest request) => Bind(ownerScope, request);
     public virtual void Release(object instance) { }
     public virtual int Execute(Lease lease, ReadOnlySpan<byte> request, Call call) => throw new PluginConfigurationException("Unknown plugin command.");
     public virtual void CloseRoot(object root) { }
@@ -193,10 +194,15 @@ public abstract unsafe class PluginEndpoint
         lock (gate)
         {
             var node = Scope(local);
-            if (peer == 0 || node.PeerScope != 0 || !peerScopes.Add(peer))
+            if (peer == 0 || node.PeerScope != 0 || !peerScopes.TryAdd(peer, local))
                 throw new PluginConfigurationException("Invalid or already paired peer scope.");
             node.PeerScope = peer;
         }
+    }
+
+    internal ulong FindPeerScope(ulong peer)
+    {
+        lock (gate) return peerScopes.TryGetValue(peer, out var local) && local != 0 ? local : throw ClosedHandle();
     }
 
     internal Lease EnterScope(Call call)
@@ -340,7 +346,7 @@ public abstract unsafe class PluginEndpoint
             lock (owner.gate)
             {
                 lease = owner.Enter(*call, owner.root);
-                if (peer == 0 || !owner.peerScopes.Add(peer))
+                if (peer == 0 || !owner.peerScopes.TryAdd(peer, 0))
                     throw new PluginConfigurationException("Invalid or already paired peer scope.");
             }
             object state;
@@ -354,6 +360,7 @@ public abstract unsafe class PluginEndpoint
             {
                 var node = new Node(PluginIds.Next(), state, owner.root, NodeKind.Scope) { PeerScope = peer };
                 owner.scopes.Add(node.Id, node);
+                owner.peerScopes[peer] = node.Id;
                 owner.root.Children.Add(node);
                 *output = node.Id;
             }
@@ -402,7 +409,7 @@ public abstract unsafe class PluginEndpoint
                 parent = owner.Scope(scope);
                 lease = owner.Enter(*call, parent);
             }
-            var instance = owner.Bind(parent.Value, parsed);
+            var instance = owner.Bind(lease, parent.Value, parsed);
             try
             {
                 var result = new Binding { Header = Header.For<Binding>(), Instance = PluginIds.Next(), Table = instance.Table };
