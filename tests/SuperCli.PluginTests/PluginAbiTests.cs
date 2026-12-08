@@ -146,6 +146,7 @@ public sealed unsafe class PluginAbiTests
     [InlineData("slot")]
     [InlineData("fingerprint")]
     [InlineData("reserved")]
+    [InlineData("delivery")]
     public void BadReturnedBindingRollsBackOnce(string fault)
     {
         var provider = new Provider();
@@ -184,6 +185,10 @@ public sealed unsafe class PluginAbiTests
             case "slot": ((nint*)(Corrupt + 1))[0] = 0; break;
             case "fingerprint": Corrupt->ContractSha256[0] ^= 1; break;
             case "reserved": output->Reserved = 1; break;
+            case "delivery":
+                Slice invalid = new() { Count = 1 };
+                call->Deliver(call->SinkId, 0, &invalid);
+                break;
         }
         return 0;
     }
@@ -452,11 +457,14 @@ public sealed unsafe class PluginAbiTests
     private static int CloseCounted(ulong c, Call* call)
     { ++Hits![6]; return ActualManagement->Close(c, call); }
 
-    [Fact]
-    public void BadReturnedConnectionClosesTheTransferredHandle()
+    [Theory]
+    [InlineData("table")]
+    [InlineData("delivery")]
+    public void BadReturnedConnectionClosesTheTransferredHandle(string fault)
     {
         var host = new Provider(true);
         var peer = host.Publish();
+        Fault = fault;
         Assert.Throws<PluginConfigurationException>(() => Connect(&BadConnect, peer, new([], false), Digest));
         Assert.Equal(1, Connected!.Roots);
         Assert.Equal(0, CloseConnection(peer));
@@ -470,9 +478,17 @@ public sealed unsafe class PluginAbiTests
         int status = connect(input, output, call);
         if (status == 0)
         {
-            *Incomplete = *output->Table;
-            Incomplete->Bind = null;
-            output->Table = Incomplete;
+            if (Fault == "delivery")
+            {
+                Slice invalid = new() { Count = 1 };
+                call->Deliver(call->SinkId, 0, &invalid);
+            }
+            else
+            {
+                *Incomplete = *output->Table;
+                Incomplete->Bind = null;
+                output->Table = Incomplete;
+            }
         }
         return status;
     }
@@ -540,5 +556,81 @@ public sealed unsafe class PluginAbiTests
         Assert.Equal(0, CloseConnection(left));
         Assert.Equal(0, CloseConnection(right));
         Assert.Equal((1, 1), (a.Closes, b.Closes));
+    }
+
+    [Theory]
+    [InlineData(2, 0, 1)]
+    [InlineData(0, 2, 1)]
+    [InlineData(0, 0, 2)]
+    [InlineData(3, 3, 2)]
+    [InlineData(0, 0, 1)]
+    public void FixedResultRejectsUnexpectedStatusOrDelivery(int delivered, int returned, int count)
+    {
+        using var sink = new PluginCallSink();
+        var call = sink.CreateCall();
+        Slice empty = default;
+        for (var i = 0; i < count; ++i) call.Deliver(call.SinkId, delivered, &empty);
+        Assert.Throws<PluginConfigurationException>(() => sink.ThrowIfFailed(returned));
+    }
+
+    [Fact]
+    public void VariableResultRequiresExactlyOneMatchingCopiedDelivery()
+    {
+        using var sink = new PluginCallSink();
+        var call = sink.CreateCall();
+        Assert.Throws<PluginConfigurationException>(() => sink.ThrowIfFailed(0, expectPayload: true));
+        byte value = 17;
+        var bytes = new Slice { Data = &value, Count = 1 };
+        call.Deliver(call.SinkId, 0, &bytes);
+        value = 91;
+        sink.ThrowIfFailed(0, expectPayload: true);
+        Assert.Equal(new byte[] { 17 }, sink.Payload.ToArray());
+        call.Deliver(call.SinkId, 0, &bytes);
+        Assert.Throws<PluginConfigurationException>(() => sink.ThrowIfFailed(0, expectPayload: true));
+        Assert.Equal(new byte[] { 17 }, sink.Payload.ToArray());
+    }
+
+    [Fact]
+    public void OutOfOrderStartsAndSkippedIdsCannotRedirectLateCancel()
+    {
+        var a = new Provider();
+        var b = new Provider();
+        var peer = a.Publish();
+        var other = b.Publish();
+        using var sink = new PluginCallSink();
+        var call = sink.CreateCall();
+        var binding = BindRemote(peer, 0, Request, 1, &call);
+        using (var lease = PluginEndpoint.Acquire(binding.Instance, Request.ContractId, &call))
+        {
+            // Each connection's sender burns an ID even if it never sends that Start.
+            ulong earlier = b.AllocateOperationId();
+            Assert.Equal(earlier, a.AllocateOperationId());
+            // With only one active registration, no single registration should grow a table of historical IDs.
+            long largestRegistration = 0;
+            for (int i = 0; i < 4096; ++i)
+            {
+                _ = b.AllocateOperationId();
+                var id = b.AllocateOperationId();
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                using (lease.RegisterOperation(id, static () => { })) { }
+                largestRegistration = Math.Max(largestRegistration, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+            Assert.InRange(largestRegistration, 0, 16 * 1024);
+            ulong later = b.AllocateOperationId();
+            Assert.Equal(earlier + 8193UL, later);
+            int earlierCancels = 0, laterCancels = 0;
+            using var active = lease.RegisterOperation(later, () => laterCancels++);
+            using (var delayed = lease.RegisterOperation(earlier, () => earlierCancels++))
+            {
+                Assert.Throws<PluginConfigurationException>(() => lease.RegisterOperation(earlier, () => { }));
+                Assert.Equal(0, peer.Table->Cancel(peer.Connection, earlier));
+            }
+            Assert.Equal(4, peer.Table->Cancel(peer.Connection, earlier));
+            Assert.Equal(4, other.Table->Cancel(other.Connection, later));
+            Assert.Equal(0, peer.Table->Cancel(peer.Connection, later));
+            Assert.Equal((1, 1), (earlierCancels, laterCancels));
+        }
+        Assert.Equal(0, CloseConnection(peer));
+        Assert.Equal(0, CloseConnection(other));
     }
 }

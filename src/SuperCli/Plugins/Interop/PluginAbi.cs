@@ -182,17 +182,19 @@ public static unsafe class PluginAbi
         var call = error.ForwardCancellation(*context);
         var json = JsonSerializer.SerializeToUtf8Bytes(request, WireJson.Default.BindRequest);
         Binding binding = default;
+        int status;
         fixed (byte* data = json)
         {
             var buffer = new Slice { Data = data, Count = json.Length };
-            error.ThrowIfFailed(peer.Table->Bind(peer.Connection, owner, &buffer, &call, &binding));
+            status = peer.Table->Bind(peer.Connection, owner, &buffer, &call, &binding);
         }
         try
         {
+            error.ThrowIfFailed(status);
             ValidateBinding(&binding, request.Fingerprint, slots);
             return binding;
         }
-        catch
+        catch when (status == Success)
         {
             // A successful Bind transferred its handle even when its advertised contract is unusable.
             if (binding.Instance != 0) peer.Table->Release(peer.Connection, binding.Instance, &call);
@@ -241,9 +243,13 @@ public static unsafe class PluginAbi
             var input = new ConnectIn { Header = Header.For<ConnectIn>(), Host = &host, HostOffers = &buffer };
             Digest(catalogId).CopyTo(new Span<byte>(input.ExpectedCatalogSha256, 32));
             Endpoint result = default;
-            sink.ThrowIfFailed(connect(&input, &result, &call));
-            try { ValidateEndpoint(&result); }
-            catch
+            int status = connect(&input, &result, &call);
+            try
+            {
+                sink.ThrowIfFailed(status);
+                ValidateEndpoint(&result);
+            }
+            catch when (status == Success)
             {
                 // Only call a cleanup address that lies inside a v2 management table.
                 if (result.Header.AbiVersion == Version && result.Header.ByteSize >= sizeof(Endpoint) &&
@@ -308,6 +314,8 @@ public sealed unsafe class PluginCallSink : IDisposable
     private readonly CancellationToken token;
     private byte[]? payload;
     private bool invalidPayload;
+    private int deliveries;
+    private int deliveredStatus;
     private PluginAbi.Call upstream;
     public bool IsNull { get; private set; }
     public ReadOnlyMemory<byte> Payload => payload;
@@ -340,6 +348,8 @@ public sealed unsafe class PluginCallSink : IDisposable
         try
         {
             if (!Sinks.TryGetValue(id, out var sink)) return;
+            if (Interlocked.Increment(ref sink.deliveries) != 1) return;
+            sink.deliveredStatus = status;
             try
             {
                 sink.payload = PluginAbi.Bytes(data).ToArray();
@@ -362,11 +372,16 @@ public sealed unsafe class PluginCallSink : IDisposable
         catch { return 0; }
     }
 
-    public void ThrowIfFailed(int status)
+    /// <summary>Validate one synchronous slot return. Variable-length results require one copied delivery.</summary>
+    public void ThrowIfFailed(int status, bool expectPayload = false)
     {
+        if (status is < PluginAbi.Success or > PluginAbi.Closed || deliveries > 1 ||
+            (deliveries == 1 && deliveredStatus != status))
+            throw new PluginConfigurationException("Invalid plugin result status or duplicate delivery.");
         if (status == PluginAbi.Success)
         {
-            if (invalidPayload) throw new PluginConfigurationException("Invalid plugin result payload.");
+            if (invalidPayload || (deliveries == 1) != expectPayload)
+                throw new PluginConfigurationException("Invalid plugin result payload.");
             return;
         }
         if (status == PluginAbi.Cancelled) throw new OperationCanceledException(token);

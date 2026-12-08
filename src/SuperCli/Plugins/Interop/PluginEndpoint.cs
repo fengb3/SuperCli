@@ -24,7 +24,7 @@ public abstract unsafe class PluginEndpoint
     private readonly HashSet<ulong> peerScopes = [];
     private readonly Dictionary<ulong, Node> instances = [];
     private readonly Dictionary<ulong, Operation> operations = [];
-    private readonly HashSet<ulong> usedOperations = [];
+    private ulong lastOutgoingOperation;
     private readonly Dictionary<string, BindRequest> authorized;
     private readonly Dictionary<ulong, ulong> chainScopes = [];
     private ulong connection;
@@ -37,6 +37,16 @@ public abstract unsafe class PluginEndpoint
         this.root = new Node(0, root, null, NodeKind.Root);
         authorized = authorizedExports.ToDictionary(x => x.ExportId, StringComparer.Ordinal);
         foreach (var request in authorized.Values) ValidateRequest(request);
+    }
+
+    /// <summary>Mint an outgoing Start ID on this endpoint's paired connection. A failed or skipped Start burns its ID.</summary>
+    public ulong AllocateOperationId()
+    {
+        lock (gate)
+        {
+            if (root.Disposing) throw ClosedHandle();
+            return checked(++lastOutgoingOperation);
+        }
     }
 
     public Endpoint Publish()
@@ -112,14 +122,15 @@ public abstract unsafe class PluginEndpoint
             Nodes = nodes;
         }
 
+        /// <summary>Register the peer's active Start. The peer issues each ID once, and Starts can arrive out of order.</summary>
         public IDisposable RegisterOperation(ulong operation, Action cancel)
         {
             ArgumentNullException.ThrowIfNull(cancel);
             lock (owner.gate)
             {
                 if (Released) throw ClosedHandle();
-                if (operation == 0 || !owner.usedOperations.Add(operation))
-                    throw new PluginConfigurationException("Invalid or reused plugin operation ID.");
+                if (operation == 0 || owner.operations.ContainsKey(operation))
+                    throw new PluginConfigurationException("Invalid or already active plugin operation ID.");
                 var registration = new Operation(owner, this, operation, cancel);
                 owner.operations.Add(operation, registration);
                 (Operations ??= []).Add(operation);
@@ -247,7 +258,6 @@ public abstract unsafe class PluginEndpoint
                     case NodeKind.Root:
                         Connections.TryRemove(connection, out _);
                         operations.Clear();
-                        usedOperations.Clear();
                         break;
                 }
                 if (node.Parent is { } parent)
