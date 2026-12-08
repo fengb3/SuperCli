@@ -55,14 +55,7 @@ public sealed class NativePluginExecutorTests(NativeProbeFixture fixture) : ICla
     {
         var (manifest, library) = fixture.CopyManifest();
         if (corrupt) File.WriteAllText(library, "invalid native library");
-        else
-        {
-            var systemLibrary = OperatingSystem.IsWindows()
-                ? Path.Combine(Environment.SystemDirectory, "version.dll")
-                : Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(),
-                    OperatingSystem.IsMacOS() ? "libclrjit.dylib" : "libclrjit.so");
-            File.Copy(systemLibrary, library, overwrite: true);
-        }
+        else CopyLibraryWithoutEntry(library);
         var result = fixture.Invoke(manifest, "calc", "average", "--x", "2", "--y", "4");
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
@@ -70,6 +63,29 @@ public sealed class NativePluginExecutorTests(NativeProbeFixture fixture) : ICla
         Assert.Contains(library, result.Stderr);
         Assert.Contains(corrupt ? "load" : "supercli_connect_v2", result.Stderr);
         Assert.Single(result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static void CopyLibraryWithoutEntry(string library)
+    {
+        var systemLibrary = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.SystemDirectory, "version.dll")
+            : Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(),
+                OperatingSystem.IsMacOS() ? "libclrjit.dylib" : "libclrjit.so");
+        File.Copy(systemLibrary, library, overwrite: true);
+    }
+
+    [Fact]
+    public void RepeatedMissingEntryKeepsOneProcessOwnedModule()
+    {
+        var (manifest, library) = fixture.CopyManifest();
+        CopyLibraryWithoutEntry(library);
+        var result = fixture.Invoke(manifest, "missing-entry", library);
+        result.EnsureSuccess();
+        Assert.Equal(["first=1", "second=1", "sameMapping=True", "cache=1"],
+            result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        var errors = result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, errors.Length);
+        Assert.All(errors, message => Assert.Contains("supercli_connect_v2", message));
     }
 
     [Fact]

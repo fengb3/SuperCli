@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using SuperCli.Exceptions;
 using SuperCli.Plugins.Interop;
@@ -7,35 +8,41 @@ namespace SuperCli.Plugins;
 
 internal static class NativePluginExecutor
 {
-    // A successful module remains process-owned because its unmanaged entry points and
-    // type-associated tables may still be used by another application.
-    private static readonly Dictionary<string, nint> Entries = new(PluginRegistry.PathComparer);
+    // Native AOT shared libraries stay mapped until the process exits, including images
+    // that do not export this version's connection entry point.
+    private static readonly ConcurrentDictionary<string, Lazy<MappedModule>> Entries = new(PluginRegistry.PathComparer);
+
+    private sealed class MappedModule(nint handle)
+    {
+        internal readonly Lazy<nint> ConnectEntry = new(() =>
+            NativeLibrary.TryGetExport(handle, EntryPoint, out var address) ? address : 0);
+    }
 
     internal static unsafe Endpoint Connect(PluginRegistration plugin, Endpoint host, HostOffers offers)
     {
-        nint entry;
-        lock (Entries)
+        var library = plugin.LibraryPath;
+        var pending = Entries.GetOrAdd(library, static path => new Lazy<MappedModule>(() => Load(path)));
+        MappedModule module;
+        try { module = pending.Value; }
+        catch
         {
-            if (!Entries.TryGetValue(plugin.LibraryPath, out entry))
-            {
-                entry = Load(plugin.LibraryPath);
-                Entries.Add(plugin.LibraryPath, entry);
-            }
+            Entries.TryRemove(new KeyValuePair<string, Lazy<MappedModule>>(library, pending));
+            throw;
         }
+
+        var entry = module.ConnectEntry.Value;
+        if (entry == 0)
+            throw new PluginConfigurationException($"Could not find export '{EntryPoint}' in native library '{library}'.");
         return PluginAbi.Connect((delegate* unmanaged[Cdecl]<ConnectIn*, Endpoint*, Call*, int>)entry,
             host, offers, plugin.Manifest.CatalogId);
     }
 
-    private static nint Load(string library)
+    private static MappedModule Load(string library)
     {
-        nint handle;
-        try { handle = NativeLibrary.Load(library); }
+        try { return new MappedModule(NativeLibrary.Load(library)); }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or FileLoadException)
         {
             throw new PluginConfigurationException($"Could not load native library '{library}'.", ex);
         }
-        if (NativeLibrary.TryGetExport(handle, EntryPoint, out var entry)) return entry;
-        NativeLibrary.Free(handle);
-        throw new PluginConfigurationException($"Could not find export '{EntryPoint}' in native library '{library}'.");
     }
 }
