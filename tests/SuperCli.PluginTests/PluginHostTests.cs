@@ -82,8 +82,8 @@ public sealed class PluginHostTests : IDisposable
 
     private void WritePlugin(params string[] command)
     {
-        var manifest = new PluginManifest(1, 1, "Extra", RuntimeInformation.RuntimeIdentifier, "extra.dll", "test", [],
-            [new(command, "插件帮助", "", [])]);
+        var manifest = new PluginManifest(2, 2, "Extra", RuntimeInformation.RuntimeIdentifier, "extra.dll", new string('a', 64), [],
+            [new(command, "插件帮助", "", [])], [], []);
         File.WriteAllText(Path.Combine(directory.FullName, manifest.Library), "invalid native library");
         File.WriteAllText(Path.Combine(directory.FullName, "extra.supercli.json"),
             JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
@@ -190,6 +190,54 @@ public sealed class PluginHostTests : IDisposable
     }
 
     [Fact]
+    public void ReferencedInternalApplicationDoesNotHideStartupServiceDeclarations()
+    {
+        var auxiliary = new GeneratorFixture(["public class Auxiliary;"], assemblyName: "Auxiliary");
+        var startup = new GeneratorFixture(["""
+            using SuperCli;
+            public interface IWorker { void Run(); }
+            public static class Startup
+            {
+                public static void Create()
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    builder.Services.ImportService<IWorker>();
+                    builder.Build();
+                }
+            }
+            """], assemblyName: "Launcher", dependencies: [auxiliary.Compilation.ToMetadataReference()]);
+        startup.Emit().GetType("Startup")!.GetMethod("Create")!.CreateDelegate<Action>()();
+    }
+
+    [Fact]
+    public async Task EmptyStartupWithServiceRegistrationsUsesReferencedCommandsAndItsOwnCatalog()
+    {
+        var library = new GeneratorFixture([Local], assemblyName: "CommandLibrary");
+        var startup = new GeneratorFixture(["""
+            using SuperCli;
+            public interface IWorker { void Run(); }
+            public static class Startup
+            {
+                public static System.Func<string[], System.Threading.Tasks.Task<int>> Create()
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    builder.Services.ImportService<IWorker>();
+                    return builder.Build().RunAsync;
+                }
+            }
+            """], assemblyName: "Launcher", dependencies: [library.Compilation.ToMetadataReference()]);
+        var context = new AssemblyLoadContext("Startup service catalog", isCollectible: true);
+        try
+        {
+            library.Emit(context);
+            var create = startup.Emit(context).GetType("Startup")!.GetMethod("Create")!
+                .CreateDelegate<Func<Func<string[], Task<int>>>>();
+            Assert.Equal(7, await create()(["calc", "number", "--x", "7"]));
+        }
+        finally { context.Unload(); }
+    }
+
+    [Fact]
     public void EmptyStartupCanStillUseAnOlderLibraryFactoryWithoutTheBuildBridge()
     {
         var library = new GeneratorFixture(["""
@@ -208,6 +256,80 @@ public sealed class PluginHostTests : IDisposable
             """], dependencies: [library.Compilation.ToMetadataReference()]);
         startup.Emit();
         Assert.DoesNotContain(startup.Compilation.GetDiagnostics(), d => d.Id == "CS0436");
+    }
+
+    [Fact]
+    public async Task ClosingAnApplicationWaitsForTheAdmittedCommandAndDisposesItsRootOnce()
+    {
+        var assembly = new GeneratorFixture(["""
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            using SuperCli.Attributes;
+            public class Marker : IAsyncDisposable
+            {
+                public static int Disposals;
+                public async ValueTask DisposeAsync() { await Task.Yield(); Disposals++; }
+            }
+            [Command("gate")] public class Gate(Marker marker)
+            {
+                public static TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                public static TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                [Command("wait")] public async Task Wait()
+                {
+                    GC.KeepAlive(marker);
+                    Started.SetResult();
+                    await Release.Task;
+                }
+            }
+            public static class Entry
+            {
+                public static async Task<bool> Check(string path)
+                {
+                    var builder = CliApplication.CreateBuilder().LoadPlugin(path);
+                    builder.Services.AddSingleton<Marker>();
+                    var app = builder.Build();
+                    var run = app.RunAsync(["gate", "wait"]);
+                    await Gate.Started.Task;
+                    var close = app.DisposeAsync().AsTask();
+                    bool pending = !close.IsCompleted && Marker.Disposals == 0;
+                    Gate.Release.SetResult();
+                    await run;
+                    await close;
+                    await app.DisposeAsync();
+                    return pending && Marker.Disposals == 1;
+                }
+            }
+            """]).Emit();
+        var check = assembly.GetType("Entry")!.GetMethod("Check")!.CreateDelegate<Func<string, Task<bool>>>();
+        Assert.True(await check(directory.FullName).WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void BuildReportsSkippedAndRepeatedServiceDeclarations(int registrations)
+    {
+        var assembly = new GeneratorFixture(["""
+            using SuperCli;
+            public interface IClock { int Read(); }
+            public static class Host
+            {
+                public static void Build(int registrations)
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    for (int i = 0; i < registrations; i++)
+                        builder.Services.ExportTransient<IClock>(_ => throw new System.Exception());
+                    builder.Build();
+                }
+            }
+            """], assemblyName: "LocalHost").Emit();
+        var build = assembly.GetType("Host")!.GetMethod("Build")!.CreateDelegate<Action<int>>();
+        var error = Assert.Throws<PluginConfigurationException>(() => build(registrations));
+        Assert.Contains("Provider 'LocalHost'", error.Message);
+        Assert.Contains("LocalHost::IClock", error.Message);
+        build(1);
     }
 
     [Fact]

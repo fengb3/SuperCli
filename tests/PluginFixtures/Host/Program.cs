@@ -17,7 +17,8 @@ try
             Console.Error.WriteLine(e.Message);
         }
     }
-    return await builder.Build().RunAsync(args);
+    await using var app = builder.Build();
+    return await app.RunAsync(args);
 }
 catch (PluginConfigurationException e)
 {

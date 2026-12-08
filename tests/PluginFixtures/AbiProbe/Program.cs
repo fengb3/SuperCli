@@ -3,11 +3,26 @@ using System.Reflection;
 using SuperCli;
 using SuperCli.Plugins;
 
-var tree = new CliApplicationBuilder().LoadPlugin(args[0]).CreatePluginTree(
+await using var tree = new CliApplicationBuilder().LoadPlugin(args[0]).CreatePluginTree(
     () => new HostCommandCatalog("", "", [], [], []))!;
 int Run(string[] command, CancellationToken token = default) =>
     tree.ExecutePlugin(tree.Route(command), command, "json", token);
 
+if (args[1] == "roots")
+{
+    var builder = CliApplication.CreateBuilder().LoadPlugin(args[0]);
+    await using var firstApp = builder.Build();
+    await using var secondApp = builder.Build();
+    string[] next = ["state", "next"];
+    Console.WriteLine($"skipped={await firstApp.RunAsync(next)}");
+    File.WriteAllText(args[2], "");
+    Console.WriteLine($"first={await firstApp.RunAsync(next)}");
+    Console.WriteLine($"again={await firstApp.RunAsync(next)}");
+    Console.WriteLine($"second={await secondApp.RunAsync(next)}");
+    await firstApp.DisposeAsync();
+    Console.WriteLine($"survives={await secondApp.RunAsync(next)}");
+    return 0;
+}
 if (args[1] == "pre-cancel")
     return Run(args[2..], new CancellationToken(canceled: true));
 if (args[1] == "retry")

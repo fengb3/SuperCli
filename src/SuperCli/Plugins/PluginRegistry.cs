@@ -40,11 +40,14 @@ internal sealed class PluginRegistry
         }
     }
 
-    internal PluginRegistration[] Snapshot()
+    internal PluginRegistration[] Snapshot() => Snapshot(out _);
+
+    internal PluginRegistration[] Snapshot(out bool enabled)
     {
         lock (gate)
         {
-            return registrations.Values.ToArray();
+            enabled = isEnabled;
+            return registrations.Values.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal).ToArray();
         }
     }
 

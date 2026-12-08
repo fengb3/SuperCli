@@ -68,22 +68,63 @@ public sealed class NativePluginExecutorTests(NativeProbeFixture fixture) : ICla
         Assert.Empty(result.Stdout);
         Assert.Contains("MathExtras", result.Stderr);
         Assert.Contains(library, result.Stderr);
-        Assert.Contains(corrupt ? "load" : "supercli_execute_v1", result.Stderr);
+        Assert.Contains(corrupt ? "load" : "supercli_connect_v2", result.Stderr);
         Assert.Single(result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
     }
 
     [Fact]
-    public void FailedLoadIsReusedUntilNextProcess()
+    public void FailedLoadCanRetryAfterRepair()
     {
         var (manifest, library) = fixture.CopyManifest();
         File.WriteAllText(library, "invalid native library");
         var retry = fixture.Invoke(manifest, "retry", fixture.Plugin.Value.Library, library);
         retry.EnsureSuccess();
-        Assert.Equal(["before=1", "after=1"],
+        Assert.Equal(["before=1", "3", "after=0"],
             retry.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         var restarted = fixture.Invoke(manifest, "calc", "average", "--x", "2", "--y", "4");
         restarted.EnsureSuccess();
         Assert.Equal("3", restarted.Stdout.Trim());
+    }
+
+    [Fact]
+    public void SeparateApplicationsConfigureIndependentRootsAndRetryFailedDeclarationChecks()
+    {
+        var marker = Path.Combine(fixture.NewDirectory(), "enable");
+        var plugin = fixture.Publish("Roots", $$"""
+            using SuperCli;
+            using SuperCli.Attributes;
+            using Microsoft.Extensions.DependencyInjection;
+            public interface IState { int Next(); }
+            public sealed class State : IState, IAsyncDisposable
+            {
+                private int calls;
+                public int Next() => ++calls;
+                public ValueTask DisposeAsync() { Console.WriteLine("closed " + calls); return ValueTask.CompletedTask; }
+            }
+            namespace SuperCli
+            {
+                internal static partial class PluginServices
+                {
+                    static partial void Configure(IServiceCollection services)
+                    {
+                        services.AddSingleton<State>();
+                        if (File.Exists({{Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(marker, true)}}))
+                            services.ExportSingleton<IState>(s => s.GetRequiredService<State>());
+                    }
+                }
+            }
+            [Command("state")]
+            public class Counter(State state)
+            {
+                [Command("next")] public int Next() => state.Next();
+            }
+            """);
+        var result = fixture.Invoke(plugin.Manifest, "roots", marker);
+        result.EnsureSuccess();
+        Assert.Equal(["skipped=1", "first=1", "again=2", "second=1", "closed 2", "survives=2", "closed 2"],
+            result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Provider 'Roots'", result.Stderr);
+        Assert.Contains("IState", result.Stderr);
     }
 
     [Fact]
@@ -94,8 +135,7 @@ public sealed class NativePluginExecutorTests(NativeProbeFixture fixture) : ICla
         File.Copy(other.Library, library, overwrite: true);
         var result = fixture.Invoke(manifest, "calc", "average", "--x", "2", "--y", "4");
         Assert.Equal(1, result.ExitCode);
-        Assert.Equal("Plugin 'DifferentMath' command 'calc average' failed: Plugin catalog fingerprint does not match the request.",
-            result.Stderr.Trim());
+        Assert.Contains("catalog fingerprint mismatch", result.Stderr);
     }
 }
 
@@ -120,9 +160,10 @@ public sealed class NativeProbeFixture
 
     internal string NewDirectory() => Directory.CreateDirectory(Path.Combine(packages.Root, Path.GetRandomFileName())).FullName;
 
-    internal (string Manifest, string Library) Publish(string id)
+    internal (string Manifest, string Library) Publish(string id, string? additionalSource = null)
     {
         var project = packages.CreateProject();
+        if (additionalSource != null) File.WriteAllText(Path.Combine(project, "State.cs"), additionalSource);
         var output = Path.Combine(project, "publish");
         DotNet(project, "publish", "-c", "Release", "-r", packages.Rid, "-o", output,
             "-p:SuperCliInstallSkill=false", "-p:SuperCliPluginId=" + id).EnsureSuccess();

@@ -1,64 +1,41 @@
-using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SuperCli.Exceptions;
+using SuperCli.Plugins.Interop;
+using static SuperCli.Plugins.Interop.PluginAbi;
 
 namespace SuperCli.Plugins;
 
 internal static class NativePluginExecutor
 {
-    private const string ExportName = "supercli_execute_v1";
-    private sealed record Entry(nint Address, string? Error);
+    // A successful module remains process-owned because its unmanaged entry points and
+    // type-associated tables may still be used by another application.
+    private static readonly Dictionary<string, nint> Entries = new(PluginRegistry.PathComparer);
 
-    // Registrations supply absolute, normalized paths. Each loaded library remains process-owned.
-    private static readonly ConcurrentDictionary<string, Lazy<Entry>> Entries = new(PluginRegistry.PathComparer);
-
-    internal static unsafe int Execute(PluginRegistration plugin, string[] path, string[] args,
-        string outputFormat, CancellationToken token)
+    internal static unsafe Endpoint Connect(PluginRegistration plugin, Endpoint host, HostOffers offers)
     {
-        var entry = Entries.GetOrAdd(plugin.LibraryPath, static library =>
-            new Lazy<Entry>(() => Load(library))).Value;
-        if (entry.Error != null)
+        nint entry;
+        lock (Entries)
         {
-            Console.Error.WriteLine($"Plugin '{plugin.Manifest.Id}' ({plugin.ManifestPath}): {entry.Error} '{plugin.LibraryPath}'.");
-            return 1;
+            if (!Entries.TryGetValue(plugin.LibraryPath, out entry))
+            {
+                entry = Load(plugin.LibraryPath);
+                Entries.Add(plugin.LibraryPath, entry);
+            }
         }
-
-        var request = new PluginRequest(plugin.Manifest.CatalogId, path, args, outputFormat).ToUtf8();
-        var execute = (delegate* unmanaged[Cdecl]<byte*, int, delegate* unmanaged[Cdecl]<void*, int>, void*, int>)entry.Address;
-        var invocation = GCHandle.Alloc(token);
-        try
-        {
-            fixed (byte* buffer = request)
-                return execute(buffer, request.Length, &IsCancelled, (void*)GCHandle.ToIntPtr(invocation));
-        }
-        finally
-        {
-            invocation.Free();
-        }
+        return PluginAbi.Connect((delegate* unmanaged[Cdecl]<ConnectIn*, Endpoint*, Call*, int>)entry,
+            host, offers, plugin.Manifest.CatalogId);
     }
 
-    private static Entry Load(string library)
+    private static nint Load(string library)
     {
         nint handle;
-        try
-        {
-            handle = NativeLibrary.Load(library);
-        }
+        try { handle = NativeLibrary.Load(library); }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or FileLoadException)
         {
-            return new(0, "Could not load native library");
+            throw new PluginConfigurationException($"Could not load native library '{library}'.", ex);
         }
-        try
-        {
-            return new(NativeLibrary.GetExport(handle, ExportName), null);
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return new(0, $"Could not find export '{ExportName}' in native library");
-        }
+        if (NativeLibrary.TryGetExport(handle, EntryPoint, out var entry)) return entry;
+        NativeLibrary.Free(handle);
+        throw new PluginConfigurationException($"Could not find export '{EntryPoint}' in native library '{library}'.");
     }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe int IsCancelled(void* invocation) =>
-        ((CancellationToken)GCHandle.FromIntPtr((nint)invocation).Target!).IsCancellationRequested ? 1 : 0;
 }

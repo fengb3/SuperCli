@@ -15,6 +15,8 @@ namespace SuperCli.SourceGenerator;
 
 internal static class ServiceRegistrationScanner
 {
+    private static readonly ConditionalWeakTable<Compilation, Compilation> DiscoveryCompilations = new();
+
     private const string RegistrationTypeName = "SuperCli.ServiceRegistration";
     private const string ImportMethod = "ImportService";
     private const string ConstructGenericMethod = "MakeGenericMethod";
@@ -39,10 +41,27 @@ internal static class ServiceRegistrationScanner
         IncrementalGeneratorInitializationContext context)
         => context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is InvocationExpressionSyntax call && IsCandidate(call),
-                static (ctx, token) => ReadCall((InvocationExpressionSyntax)ctx.Node, ctx.SemanticModel, token))
+                static (ctx, token) => ReadSourceCall((InvocationExpressionSyntax)ctx.Node, ctx.SemanticModel, token))
             .Where(static call => call is not null)
             .Collect()
             .Select(static (calls, _) => Collect(calls));
+
+    private static ServiceRegistrationCall? ReadSourceCall(InvocationExpressionSyntax call, SemanticModel model,
+        CancellationToken token)
+    {
+        // A source generator cannot see its own output. Model the generated factory's return type
+        // so 'var builder = CliApplication.CreateBuilder()' binds the real extension methods.
+        var compilation = model.Compilation;
+        if (compilation.GetTypeByMetadataName("SuperCli.CliApplication") == null)
+        {
+            var discovery = DiscoveryCompilations.GetValue(compilation, original =>
+                original.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+                    "namespace SuperCli { internal sealed class CliApplication { public static CliApplicationBuilder CreateBuilder() => throw null; } }",
+                    (CSharpParseOptions)call.SyntaxTree.Options)));
+            model = discovery.GetSemanticModel(call.SyntaxTree);
+        }
+        return ReadCall(call, model, token);
+    }
 
     private static bool IsCandidate(InvocationExpressionSyntax call)
     {

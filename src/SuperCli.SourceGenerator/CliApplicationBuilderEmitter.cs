@@ -77,13 +77,14 @@ public static class CliApplicationBuilderEmitter
 
             namespace SuperCli;
 
-            {{(models.IsDefaultOrEmpty ? "internal" : "public")}} sealed class CliApplication
+            {{(models.IsDefaultOrEmpty ? "internal" : "public")}} sealed class CliApplication : global::System.IAsyncDisposable
             {
-                private readonly IServiceProvider _serviceProvider;
-                private readonly PluginCommandTree? _plugins;
+                private readonly PluginApplicationSession _session;
+                private IServiceProvider _serviceProvider => _session.Services;
+                private PluginCommandTree? _plugins => _session.Commands;
 
-                internal CliApplication(IServiceProvider services, PluginCommandTree? plugins)
-                    => (_serviceProvider, _plugins) = (services, plugins);
+                internal CliApplication(PluginApplicationSession session) => _session = session;
+                public ValueTask DisposeAsync() => _session.DisposeAsync();
 
                 public static CliApplicationBuilder CreateBuilder()
                 {
@@ -96,8 +97,13 @@ public static class CliApplicationBuilderEmitter
                 public static CliApplication Build(CliApplicationBuilder builder)
                     => CliApplicationBuilderExtensions.Build(builder);
 
+                [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+                public static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog startup) =>
+                    CliApplicationBuilderExtensions.Build(builder, GeneratedServiceCatalog.Create().WithStartup(startup));
+
                 public async Task<int> RunAsync(string[] args)
                 {
+                    using var run = _session.EnterRun();
                     using var cts = new CancellationTokenSource();
                     ConsoleCancelEventHandler cancelHandler = (_, e) =>
                     {
@@ -114,7 +120,7 @@ public static class CliApplicationBuilderEmitter
                             var context = services.GetRequiredService<CommandExecuteContext>();
                             var remaining = OutputOptionsParser.ParseAndStrip(args, context, validateEach: true);
                             {{mergedParse}}
-                            return await _plugins.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
+                            return await run.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
                         }
                         else
                         {
@@ -165,15 +171,12 @@ public static class CliApplicationBuilderEmitter
                     foreach (var singleton in RunServices.Keys) services.Add(singleton);
                 }
 
-                public static CliApplication Build(this CliApplicationBuilder builder)
-                {
-                    var tree = builder.CreatePluginTree(GeneratedCommandCatalog.CreateHostCatalog);
-                    if (tree == null) return new CliApplication(builder.Services.BuildServiceProvider(), null);
+                public static CliApplication Build(this CliApplicationBuilder builder) => Build(builder, GeneratedServiceCatalog.Create());
 
-                    IServiceCollection registrations = new ServiceCollection();
-                    foreach (var service in builder.Services)
-                        registrations.Add(RunServices.TryGetValue(service, out var scoped) ? scoped : service);
-                    return new CliApplication(registrations.BuildServiceProvider(), tree);
+                internal static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog catalog)
+                {
+                    return new CliApplication(builder.BuildPluginSession(GeneratedCommandCatalog.CreateHostCatalog,
+                        catalog, service => RunServices.TryGetValue(service, out var scoped) ? scoped : service));
                 }
             }
             """;

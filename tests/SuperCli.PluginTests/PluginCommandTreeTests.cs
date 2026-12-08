@@ -174,7 +174,7 @@ public sealed class PluginCommandTreeTests : IDisposable
 
     private string Write(string id, PluginCommand[] commands, PluginGroup[]? groups = null, string? filename = null)
     {
-        var manifest = new PluginManifest(1, 1, id, RuntimeInformation.RuntimeIdentifier, id + ".dll", "test", groups ?? [], commands);
+        var manifest = new PluginManifest(2, 2, id, RuntimeInformation.RuntimeIdentifier, id + ".dll", new string('a', 64), groups ?? [], commands, [], []);
         File.WriteAllText(Path.Combine(root.FullName, manifest.Library), "");
         var path = Path.Combine(root.FullName, (filename ?? id) + ".supercli.json");
         File.WriteAllText(path, JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)));

@@ -174,6 +174,36 @@ public abstract unsafe class PluginEndpoint
         }
     }
 
+    // The initiating side owns an existing DI scope. Reserve its handle before asking
+    // the peer to open its counterpart, then attach the returned peer handle.
+    internal ulong ReserveScope(object state)
+    {
+        lock (gate)
+        {
+            if (root.Closing) throw ClosedHandle();
+            var node = new Node(PluginIds.Next(), state, root, NodeKind.Scope);
+            scopes.Add(node.Id, node);
+            root.Children.Add(node);
+            return node.Id;
+        }
+    }
+
+    internal void PairScope(ulong local, ulong peer)
+    {
+        lock (gate)
+        {
+            var node = Scope(local);
+            if (peer == 0 || node.PeerScope != 0 || !peerScopes.Add(peer))
+                throw new PluginConfigurationException("Invalid or already paired peer scope.");
+            node.PeerScope = peer;
+        }
+    }
+
+    internal Lease EnterScope(Call call)
+    {
+        lock (gate) return Enter(call, Scope(call.Scope));
+    }
+
     // Must hold gate. A lease covers both the binding owner's scope and the invocation scope.
     private Lease Enter(Call call, Node value)
     {
@@ -420,8 +450,8 @@ public abstract unsafe class PluginEndpoint
         {
             ValidateCall(call);
             if (exitCode == null || scope != call->Scope) throw new PluginConfigurationException("Invalid plugin Execute arguments.");
-            var bytes = Bytes(request);
             owner = Find(id);
+            var bytes = Bytes(request);
             lock (owner.gate) lease = owner.Enter(*call, owner.Scope(scope));
             *exitCode = owner.Execute(lease, bytes, *call);
             return Success;

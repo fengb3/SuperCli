@@ -224,11 +224,11 @@ foreach ($dir in $flavors) {
         Copy-Item -LiteralPath $dir -Destination $incompatible -Recurse
         $manifest = [IO.Path]::GetFullPath("$incompatible/plugins/MathExtras/MathExtras.supercli.json")
         $catalog = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-        $catalog.$field = 2
+        $catalog.$field = 1
         $catalog | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $manifest -Encoding utf8
         $failed = Run-Host $incompatible @('calc','add','--x','2','--y','4') 1 @{FIXTURE_CULTURE='zh-CN'}
         Assert-Equal $failed.stdout ''
-        Assert-Equal $failed.stderr "Invalid plugin manifest '$manifest'. Unsupported '$field' value '2'. Expected 1.$nl"
+        Assert-Equal $failed.stderr "Invalid plugin manifest '$manifest'. Unsupported schemaVersion=$($catalog.schemaVersion), abiVersion=$($catalog.abiVersion). Expected schemaVersion=2, abiVersion=2. Republish the host and plugin with matching SuperCli and SuperCli.PluginSdk packages.$nl"
     }
 }
 

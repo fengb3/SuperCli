@@ -22,6 +22,8 @@ public class PluginInvocationTests
         using SuperCli;
         using SuperCli.Attributes;
         using SuperCli.Exceptions;
+        using SuperCli.Plugins.Interop;
+        using static SuperCli.Plugins.Interop.PluginAbi;
 
         namespace SuperCli
         {
@@ -34,25 +36,70 @@ public class PluginInvocationTests
         {
             public static unsafe class Bridge
             {
-                public static int Invoke(byte[] request, int count, Func<int> cancelled, bool managed)
+                private sealed class Host() : PluginEndpoint("host", new object(), []);
+
+                public static int Invoke(byte[] request, int count, Func<int> cancelled)
                 {
-                    var handle = GCHandle.Alloc(cancelled);
+                    using var management = new PluginCallSink();
+                    var call = management.CreateCall();
+                    var host = new Host().Publish();
                     try
                     {
-                        delegate* unmanaged[Cdecl]<byte*, int, delegate* unmanaged[Cdecl]<void*, int>, void*, int> execute = &PluginExports.Execute;
-                        fixed (byte* bytes = request)
+                        var plugin = PluginAbi.Connect(&PluginExports.Connect, host, new([], false), PluginCatalog.CatalogId);
+                        try
                         {
-                            if (managed)
-                                return SuperCli.Plugins.PluginInvocation.Execute(bytes, count, &IsCancelled,
-                                    (void*)GCHandle.ToIntPtr(handle), PluginCatalog.Id, PluginCatalog.CatalogId,
-                                    PluginServices.Create, PluginCatalog.ResolveCommand);
-                            return execute(bytes, count, &IsCancelled, (void*)GCHandle.ToIntPtr(handle));
+                            ulong scope = 0;
+                            management.ThrowIfFailed(plugin.Table->OpenScope(plugin.Connection, 17, &call, &scope));
+                            try
+                            {
+                                using var invocation = new PluginCallSink();
+                                var execute = invocation.CreateCall(scope);
+                                var handle = GCHandle.Alloc(cancelled);
+                                // Forward both delivery and the test's separately controlled cancellation callback.
+                                var state = new CallbackState { Poll = (nint)GCHandle.ToIntPtr(handle), Original = execute };
+                                try
+                                {
+                                    execute.SinkId = (ulong)(nuint)(&state);
+                                    execute.IsCancelled = &IsCancelled;
+                                    execute.Deliver = &Deliver;
+                                    fixed (byte* bytes = request)
+                                    {
+                                        var buffer = new Slice { Data = bytes, Count = count };
+                                        int exit = 0;
+                                        invocation.ThrowIfFailed(plugin.Table->Execute(plugin.Connection, scope, &buffer, &execute, &exit));
+                                        return exit;
+                                    }
+                                }
+                                finally { handle.Free(); }
+                            }
+                            finally { Close(plugin, scope); }
                         }
+                        finally { Close(plugin); }
                     }
-                    finally { handle.Free(); }
+                    catch (PluginServiceException ex)
+                    {
+                        Console.Error.WriteLine(ex.Message);
+                        return 1;
+                    }
+                    finally { Close(host); }
                 }
+                private static void Close(Endpoint endpoint, ulong scope = 0)
+                {
+                    using var sink = new PluginCallSink();
+                    var call = sink.CreateCall();
+                    sink.ThrowIfFailed(scope == 0 ? endpoint.Table->Close(endpoint.Connection, &call) :
+                        endpoint.Table->CloseScope(endpoint.Connection, scope, &call));
+                }
+                private struct CallbackState { public nint Poll; public Call Original; }
                 [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-                private static int IsCancelled(void* state) => ((Func<int>)GCHandle.FromIntPtr((nint)state).Target!)();
+                private static int IsCancelled(ulong id) =>
+                    ((Func<int>)GCHandle.FromIntPtr(((CallbackState*)(nuint)id)->Poll).Target!)();
+                [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+                private static void Deliver(ulong id, int status, Slice* payload)
+                {
+                    var original = ((CallbackState*)(nuint)id)->Original;
+                    original.Deliver(original.SinkId, status, payload);
+                }
             }
 
             public class Local : IAsyncDisposable
@@ -125,10 +172,10 @@ public class PluginInvocationTests
             args = args ?? ["calc", command], outputFormat = format });
 
     private static (int Code, string Output, string Error) Invoke(byte[] request, Func<int>? poll = null,
-        int? count = null, bool managed = false)
+        int? count = null)
     {
         var call = Plugin.GetType("Sample.Bridge", true)!.GetMethod("Invoke")!
-            .CreateDelegate<Func<byte[], int, Func<int>, bool, int>>();
+            .CreateDelegate<Func<byte[], int, Func<int>, int>>();
         var previousOut = Console.Out;
         var previousError = Console.Error;
         using var output = new StringWriter();
@@ -137,7 +184,7 @@ public class PluginInvocationTests
         {
             Console.SetOut(output);
             Console.SetError(error);
-            var code = call(request, count ?? request.Length, poll ?? (() => 0), managed);
+            var code = call(request, count ?? request.Length, poll ?? (() => 0));
             return (code, output.ToString().ReplaceLineEndings("\n"), error.ToString().TrimEnd());
         }
         finally { Console.SetOut(previousOut); Console.SetError(previousError); }
@@ -146,9 +193,9 @@ public class PluginInvocationTests
     [Fact]
     public void ExportBelongsToPluginAndRunsItsScopedAsyncPipeline()
     {
-        var attribute = Plugin.GetType("SuperCli.PluginExports", true)!.GetMethod("Execute")!
+        var attribute = Plugin.GetType("SuperCli.PluginExports", true)!.GetMethod("Connect")!
             .GetCustomAttribute<UnmanagedCallersOnlyAttribute>()!;
-        Assert.Equal("supercli_execute_v1", attribute.EntryPoint);
+        Assert.Equal("supercli_connect_v2", attribute.EntryPoint);
         Assert.Equal([typeof(System.Runtime.CompilerServices.CallConvCdecl)], attribute.CallConvs);
         for (var i = 0; i < 2; i++)
         {
@@ -169,7 +216,7 @@ public class PluginInvocationTests
             (Request("unknown"), null, "Unknown plugin command"),
             (Request("exit", format: "yaml"), null, "output"),
             ("{"u8.ToArray(), null, "JSON"), ("{}"u8.ToArray(), null, "request"),
-            (Request("exit"), -1, "length"), ([], 1, "buffer"),
+            (Request("exit"), -1, "slice"), ([], 1, "slice"),
             (Encoding.UTF8.GetBytes("{\"path\":[null],\"args\":[null],\"outputFormat\":\"json\",\"catalogId\":\"a\"}"), null, "path")
         };
         foreach (var (bytes, count, message) in cases)
@@ -183,7 +230,7 @@ public class PluginInvocationTests
     }
 
     [Fact]
-    public void HostRequestWriterPreservesTheFourV1FieldsAndArgumentBoundaries()
+    public void HostRequestWriterPreservesTheFourCommandFieldsAndArgumentBoundaries()
     {
         var bytes = new PluginRequest("目录", ["calc","echo"], ["calc","echo","a b","","甲"], "markdown").ToUtf8();
         using var parsed = JsonDocument.Parse(bytes);
@@ -199,7 +246,6 @@ public class PluginInvocationTests
     [InlineData("exit", 23, "停")]
     [InlineData("fail", 1, "ArgumentException")]
     [InlineData("uncancelled", 1, "OperationCanceledException")]
-    [InlineData("bad-disposal", 1, "InvalidOperationException")]
     public void ExceptionsStayWithinTheAbi(string command, int code, string message)
     {
         var result = Invoke(Request(command));
@@ -214,20 +260,26 @@ public class PluginInvocationTests
         }
     }
 
+    [Fact]
+    public void ScopeDisposalFailureCrossesManagementBoundary()
+    {
+        var result = Invoke(Request("bad-disposal"));
+        Assert.Equal(1, result.Code);
+        Assert.Contains("MathExtras", result.Error);
+        Assert.Contains("disposal failed", result.Error);
+    }
+
     [Theory]
     [InlineData("broken-exit")]
     [InlineData("broken-parse")]
     public void BrokenExceptionMessageStaysInsideTheBoundary(string command)
     {
         var request = Request(command);
-        // Probe the same managed boundary first so a regression fails this test before
-        // calling into the unmanaged export, where an escaping exception is fatal.
-        var probe = Invoke(request, managed: true);
+        var probe = Invoke(request);
         Assert.Equal(1, probe.Code);
         Assert.Contains("MathExtras", probe.Error);
         Assert.Contains($"calc {command}", probe.Error);
         Assert.DoesNotContain("诊断失败", probe.Error);
-        Assert.Equal(probe, Invoke(request));
     }
 
     [Theory]

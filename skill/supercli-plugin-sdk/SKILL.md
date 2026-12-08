@@ -5,7 +5,7 @@ description: Use when developing or publishing a SuperCli runtime command plugin
 
 # SuperCli 插件开发
 
-这份指南适用于 v1 插件协议。先确认插件项目能从配置的 NuGet 源还原所选版本的 `SuperCli.PluginSdk`，并向宿主维护者取得 `builder.LoadPlugin(path)` 实际登记的路径和宿主进程 RID，例如 `win-x64`。普通 .NET 和 Native AOT 宿主使用相同的原生插件发布物。
+这份指南适用于 v2 插件协议（schemaVersion 和 abiVersion 均为 2）。先确认插件项目能从配置的 NuGet 源还原所选版本的 `SuperCli.PluginSdk`，并向宿主维护者取得 `builder.LoadPlugin(path)` 实际登记的路径和宿主进程 RID，例如 `win-x64`。普通 .NET 和 Native AOT 宿主使用相同的原生插件发布物。
 
 ## 写一个独立命令
 
@@ -83,4 +83,4 @@ $sameHost = $before -eq $after
 | --- | --- |
 | 根或分组帮助里没有新命令 | 复核实际扫描路径、清单放置层级、清单 RID 和入口文件是否存在。含无效清单的一次扫描会整体失败，先看宿主报告的来源路径。 |
 | 启动时出现 `Command path conflict` | 按英文 `Host:` 或 `Plugin:` 标签找到占用路径的双方。保留共享组，调整重复叶子或占用分组名的叶子。 |
-| 帮助正常，执行失败 | 帮助只读清单。先读 stderr，补齐宿主必填项（如 `--profile`）或修正叶子参数。加载错误查实际库的架构与原生依赖，导出错误查 `supercli_execute_v1`，指纹错误查 `catalogId`。错配时从同一次发布重新复制清单和库。 |
+| 帮助正常，执行失败 | 帮助只读清单。先读 stderr，补齐宿主必填项（如 `--profile`）或修正叶子参数。加载错误查实际库的架构与原生依赖，导出错误查 `supercli_connect_v2`，指纹错误查 `catalogId`。错配时从同一次发布重新复制清单和库。 |

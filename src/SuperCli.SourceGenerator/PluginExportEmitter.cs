@@ -15,32 +15,34 @@ internal static class PluginExportEmitter
             using System.Runtime.InteropServices;
             using Microsoft.Extensions.DependencyInjection;
 
+            using global::SuperCli.Plugins;
+            using global::SuperCli.Plugins.Interop;
+            using static global::SuperCli.Plugins.Interop.PluginAbi;
+            using global::System.Linq;
+
             namespace SuperCli;
 
             internal static partial class PluginServices
             {
                 static partial void Configure(IServiceCollection services);
 
-                internal static IServiceProvider Create()
+                internal static PluginEndpoint Create(Endpoint host, HostOffers offers)
                 {
                     var services = new ServiceCollection();
                     {{string.Join("\n        ", registrations)}}
                     services.AddScoped<CommandExecuteContext>();
                     services.AddScoped<IOutputFormatter, OutputFormatterImpl>();
                     Configure(services);
-                    return services.BuildServiceProvider();
+                    return PluginInvocation.CreateEndpoint(services, GeneratedServiceCatalog.Create(), PluginCatalog.CatalogId, host, offers, PluginCatalog.ResolveCommand);
                 }
             }
 
             internal static class PluginExports
             {
-                private static readonly Lazy<IServiceProvider> Provider = new(PluginServices.Create);
-
-                [UnmanagedCallersOnly(EntryPoint = "supercli_execute_v1", CallConvs = [typeof(CallConvCdecl)])]
-                public static unsafe int Execute(byte* request, int byteCount,
-                    delegate* unmanaged[Cdecl]<void*, int> isCancelled, void* invocation)
-                    => global::SuperCli.Plugins.PluginInvocation.Execute(request, byteCount, isCancelled, invocation,
-                        PluginCatalog.Id, PluginCatalog.CatalogId, () => Provider.Value, PluginCatalog.ResolveCommand);
+                [UnmanagedCallersOnly(EntryPoint = PluginAbi.EntryPoint, CallConvs = [typeof(CallConvCdecl)])]
+                public static unsafe int Connect(ConnectIn* input, Endpoint* output, Call* call) =>
+                    PluginAbi.AcceptConnect(input, output, call, PluginCatalog.Id, PluginCatalog.CatalogId,
+                        GeneratedServiceCatalog.Create().Imports.Select(i => i.Metadata.ContractId), PluginServices.Create);
             }
             """;
     }
