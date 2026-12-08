@@ -316,6 +316,7 @@ public sealed unsafe class PluginCallSink : IDisposable
     private readonly CancellationToken token;
     private byte[]? payload;
     private bool invalidPayload;
+    internal Action<int>? OnDelivery { private get; set; }
     private int deliveries;
     private int deliveredStatus;
     private PluginAbi.Call upstream;
@@ -358,6 +359,8 @@ public sealed unsafe class PluginCallSink : IDisposable
                 sink.IsNull = data->IsNull == 1;
             }
             catch { sink.invalidPayload = true; }
+            sink.OnDelivery?.Invoke(status);
+            GC.KeepAlive(sink); // Its operation owns any pinned fixed-width result until this callback exits.
         }
         catch { /* The managed caller uses the fallback diagnostic for an invalid payload. */ }
     }

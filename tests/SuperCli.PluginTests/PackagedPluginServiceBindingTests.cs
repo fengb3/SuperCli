@@ -14,6 +14,8 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>
             """);
         File.WriteAllText(Path.Combine(contracts, "Contracts.cs"), """
+            using System.Threading;
+            using System.Threading.Tasks;
             public interface ILeft { int Id(); }
             public interface IRight { int Id(); }
             public interface IProbe : ILeft, IRight
@@ -22,9 +24,13 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
                 Message Echo(Message message);
                 string Echo(string text);
                 int? Echo(int? value);
+                Task<int?> NumberAsync(int? value);
+                ValueTask<string[]> EchoAsync(Message input);
+                Task WaitAsync(CancellationToken token);
+                ValueTask TouchAsync();
             }
             public record Message(string[] Text);
-            public interface IHost { string Echo(string text); }
+            public interface IHost { string Echo(string text); Task<string> EchoAsync(string text); }
             """);
         string plugin = packages.CreateProject("MathExtras");
         string host = packages.CreateProject("AbiProbe");
@@ -55,6 +61,18 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
                 public Message Echo(Message message) => new([host.Echo(message.Text[0])]);
                 public string Echo(string text) => host.Echo(text);
                 public int? Echo(int? value) => value;
+                public async Task<int?> NumberAsync(int? value) { await Task.Yield(); return value; }
+                public async ValueTask<string[]> EchoAsync(Message input)
+                {
+                    await Task.Yield();
+                    return [await host.EchoAsync(input.Text[0])];
+                }
+                public async Task WaitAsync(CancellationToken token)
+                {
+                    await host.EchoAsync("cancel");
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                public ValueTask TouchAsync() { Count++; return ValueTask.CompletedTask; }
             }
             """);
         File.WriteAllText(Path.Combine(host, "Program.cs"), """
@@ -69,6 +87,11 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
             if (probe.Count != 10 || ((ILeft)probe).Id() != 11 || ((IRight)probe).Id() != 12) return 1;
             if (probe.Echo(new Message(["数据\0"])).Text[0] != "1数据\0" || probe.Echo("") != "2") return 2;
             if (probe.Echo((int?)null) != null || probe.Echo(int.MinValue) != int.MinValue) return 3;
+            await probe.TouchAsync();
+            if (probe.Count != 11 || await probe.NumberAsync(null) != null || await probe.NumberAsync(-9) != -9) return 4;
+            if ((await probe.EchoAsync(new Message(["文\0"])))[0] != "文\0!") return 5;
+            try { await probe.WaitAsync(Callback.Stop.Token).WaitAsync(TimeSpan.FromSeconds(8)); return 6; }
+            catch (OperationCanceledException) when (Callback.Stop.IsCancellationRequested) { }
             Console.WriteLine("Native service round trip passed");
             return 0;
             static void Configure(IServiceCollection services)
@@ -81,6 +104,13 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
             {
                 int count;
                 public string Echo(string text) => ++count + text;
+                public static CancellationTokenSource Stop { get; } = new();
+                public async Task<string> EchoAsync(string text)
+                {
+                    await Task.Yield();
+                    if (text == "cancel") Stop.Cancel();
+                    return text + "!";
+                }
             }
             """);
         string publish = Path.Combine(plugin, "out");

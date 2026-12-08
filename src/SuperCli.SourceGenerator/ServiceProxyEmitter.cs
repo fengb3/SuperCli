@@ -56,8 +56,7 @@ internal static class ServiceProxyEmitter
             }
             else code.AppendLine($"    {result} {declaring}.@{member.Name}({parameters}) => Invoke{i}({Join(args)});");
             code.AppendLine($"    private {result} Invoke{i}({parameters})").AppendLine("    {");
-            if (slot.AsyncKind == "sync") EmitSend(code, model, slot, i);
-            else code.AppendLine("        throw new global::System.NotSupportedException(\"Asynchronous plugin service slots require Start support.\");");
+            EmitSend(code, model, slot, i);
             code.AppendLine("    }");
             EmitReceive(code, model, slot, i);
         }
@@ -76,13 +75,14 @@ internal static class ServiceProxyEmitter
     private static List<(string Type, string Name)> Layout(ServiceSlot slot)
     {
         var args = new List<(string, string)> { ("ulong", "instance"), ("Call*", "context") };
+        if (slot.AsyncKind != "sync") args.Add(("Call*", "startError"));
         for (int i = 0; i < slot.Parameters.Length; i++)
         {
             var shape = slot.Parameters[i];
             if (shape.Tag == "nullable") args.Add(("byte", "has" + i));
             args.Add((Native(shape), "a" + i));
         }
-        if (slot.AsyncKind == "sync" && slot.Result.Tag != "void" && !Variable(slot.Result))
+        if (slot.Result.Tag != "void" && !Variable(slot.Result))
         {
             if (slot.Result.Tag == "nullable") args.Add(("byte*", "hasResult"));
             args.Add((Native(slot.Result) + "*", "output"));
@@ -115,17 +115,31 @@ internal static class ServiceProxyEmitter
 
     private static void EmitSend(StringBuilder code, ServiceContractModel model, ServiceSlot slot, int index)
     {
-        code.AppendLine($"        using var invocation = binding.Enter({(slot.HasCancellationToken ? "p" + slot.Parameters.Length : "")});")
+        bool asyncSlot = slot.AsyncKind != "sync";
+        var result = slot.Result;
+        bool fixedResult = result.Tag != "void" && !Variable(result);
+        string token = slot.HasCancellationToken ? "p" + slot.Parameters.Length : "default";
+        if (asyncSlot)
+        {
+            var type = result.Tag == "void" ? "bool" : TypeName(result.Type);
+            code.AppendLine($"        var task = PluginOperation.Invoke<{type}>(binding, {token}, {(fixedResult ? "true" : "false")}, (invocation, operation) =>")
+                .AppendLine("        {")
+                .AppendLine("            var error = invocation.Context;")
+                .AppendLine("            var frame = operation.CreateFrame();");
+        }
+        else code.AppendLine($"        using var invocation = binding.Enter({token});")
             .AppendLine("        var frame = invocation.CreateFrame();");
         var args = new List<string> { "invocation.Instance", "&frame.Context" };
+        if (asyncSlot) args.Add("&error");
+        string indent = asyncSlot ? "            " : "        ";
         var pins = new List<string>();
         for (int i = 0; i < slot.Parameters.Length; i++)
         {
             var shape = slot.Parameters[i];
             if (Variable(shape))
             {
-                code.AppendLine($"        var bytes{i} = {Encode(model, shape, "p" + i)};");
-                pins.Add($"        fixed (byte* data{i} = bytes{i})");
+                code.AppendLine($"{indent}var bytes{i} = {Encode(model, shape, "p" + i)};");
+                pins.Add($"{indent}fixed (byte* data{i} = bytes{i})");
                 args.Add("&slice" + i);
             }
             else
@@ -134,17 +148,30 @@ internal static class ServiceProxyEmitter
                 args.Add(Pack(shape, "p" + i));
             }
         }
-        var result = slot.Result;
-        if (result.Tag == "nullable") { code.AppendLine("        byte present = 0;"); args.Add("&present"); }
-        if (result.Tag != "void" && !Variable(result))
+        if (result.Tag == "nullable")
         {
-            code.AppendLine($"        {Native(result)} output = default;");
-            args.Add("&output");
+            if (!asyncSlot) code.AppendLine("        byte present = 0;");
+            args.Add(asyncSlot ? "operation.Presence" : "&present");
+        }
+        if (fixedResult)
+        {
+            if (!asyncSlot) code.AppendLine($"        {Native(result)} output = default;");
+            args.Add(asyncSlot ? $"({Native(result)}*)operation.Output" : "&output");
         }
         foreach (var pin in pins) code.AppendLine(pin);
-        code.AppendLine("        {");
+        code.AppendLine(indent + "{");
         for (int i = 0; i < slot.Parameters.Length; i++)
-            if (Variable(slot.Parameters[i])) code.AppendLine($"            var slice{i} = PluginServiceCall.Buffer(data{i}, bytes{i});");
+            if (Variable(slot.Parameters[i])) code.AppendLine($"{indent}    var slice{i} = PluginServiceCall.Buffer(data{i}, bytes{i});");
+        if (asyncSlot)
+        {
+            string unpack = Variable(result) ? $"operation.Sink.IsNull ? null : {Decode(model, result, "operation.Sink.Payload.Span")}"
+                : fixedResult ? Unpack(result, $"*({Native(result)}*)operation.Output", "*operation.Presence") : "false";
+            code.AppendLine($"                return (({Pointer(slot)})invocation.Slot({index}))({Join(args)});")
+                .AppendLine("            }")
+                .AppendLine($"        }}, static operation => {unpack});")
+                .AppendLine(slot.AsyncKind.StartsWith("valueTask", System.StringComparison.Ordinal) ? "        return new(task);" : "        return task;");
+            return;
+        }
         code.AppendLine($"            int status = (({Pointer(slot)})invocation.Slot({index}))({Join(args)});")
             .AppendLine($"            invocation.Sink.ThrowIfFailed(status{(Variable(result) ? ", expectPayload: true" : "")});")
             .AppendLine("        }");
@@ -154,24 +181,31 @@ internal static class ServiceProxyEmitter
 
     private static void EmitReceive(StringBuilder code, ServiceContractModel model, ServiceSlot slot, int index)
     {
+        bool asyncSlot = slot.AsyncKind != "sync";
+        string member = SymbolDisplay.FormatLiteral(slot.Member.MetadataName, true);
         code.AppendLine("    [global::System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(global::System.Runtime.CompilerServices.CallConvCdecl)])]")
             .AppendLine($"    private static int Receive{index}({Join(Layout(slot).Select(p => p.Type + " " + p.Name))})")
             .AppendLine("    {")
-            .AppendLine("        PluginEndpoint.Lease lease = null;")
-            .AppendLine("        try")
-            .AppendLine("        {")
-            .AppendLine("            lease = PluginEndpoint.Acquire(instance, ContractId, context);")
-            .AppendLine("            using var chain = PluginServiceCall.EnterIncoming(lease);");
-        if (slot.AsyncKind == "sync") EmitBusiness(code, model, slot);
-        else code.AppendLine("            throw new global::System.NotSupportedException(\"Asynchronous plugin service slots require Start support.\");");
+            .AppendLine("        PluginEndpoint.Lease lease = null;");
+        if (asyncSlot) code.AppendLine("        PluginIncomingOperation incoming = null;");
+        code.AppendLine("        try")
+            .AppendLine("        {");
+        if (asyncSlot) code.AppendLine("            ValidateCall(startError);");
+        code.AppendLine("            lease = PluginEndpoint.Acquire(instance, ContractId, context);");
+        if (asyncSlot) code.AppendLine($"            incoming = PluginIncomingOperation.Prepare(ref lease, context, ContractId, {member}, {(slot.HasCancellationToken ? "true" : "false")});");
+        else code.AppendLine("            using var chain = PluginServiceCall.EnterIncoming(lease);");
+        EmitBusiness(code, model, slot);
+        string error = asyncSlot ? "startError" : "context";
+        string plugin = asyncSlot ? "incoming?.PluginId ?? lease?.Endpoint.PluginId" : "lease?.Endpoint.PluginId";
         code.AppendLine("        }")
-            .AppendLine($"        catch (global::System.Exception ex) {{ return Fail(context, ex, lease?.Endpoint.PluginId ?? \"\", ContractId, {SymbolDisplay.FormatLiteral(slot.Member.MetadataName, true)}); }}")
-            .AppendLine("        finally { lease?.Dispose(); }")
+            .AppendLine($"        catch (global::System.Exception ex) {{ return Fail({error}, ex, {plugin} ?? \"\", ContractId, {member}); }}")
+            .AppendLine($"        finally {{ {(asyncSlot ? "incoming?.EndStart(); " : "")}lease?.Dispose(); }}")
             .AppendLine("    }");
     }
 
     private static void EmitBusiness(StringBuilder code, ServiceContractModel model, ServiceSlot slot)
     {
+        bool asyncSlot = slot.AsyncKind != "sync";
         var member = slot.Member;
         var args = new List<string>();
         for (int i = 0; i < slot.Parameters.Length; i++)
@@ -187,14 +221,32 @@ internal static class ServiceProxyEmitter
         }
         if (slot.HasCancellationToken)
         {
-            code.AppendLine("            using var cancellation = new PluginSlotCancellation(*context);");
-            args.Add("cancellation.Token");
+            if (!asyncSlot) code.AppendLine("            using var cancellation = new PluginSlotCancellation(*context);");
+            args.Add(asyncSlot ? "token" : "cancellation.Token");
         }
-        string target = $"(({TypeName(member.ContainingType)})lease.Value).@{slot.Name}";
+        string target = $"(({TypeName(member.ContainingType)}){(asyncSlot ? "incoming" : "lease")}.Value).@{slot.Name}";
         string operation = slot.Kind switch { "get" => target, "set" => target + " = p0", _ => target + "(" + Join(args) + ")" };
         var result = slot.Result;
         if (result.Tag != "void" && !Variable(result))
             code.AppendLine($"            if (output == null{(result.Tag == "nullable" ? " || hasResult == null" : "")}) throw new global::SuperCli.Exceptions.PluginConfigurationException(\"Missing service result buffer.\");");
+        if (asyncSlot)
+        {
+            string invocation = slot.AsyncKind.StartsWith("task", System.StringComparison.Ordinal) ? $"new({operation})" : operation;
+            if (result.Tag == "void") code.AppendLine($"            return incoming.Start(token => {invocation});");
+            else
+            {
+                code.AppendLine($"            return incoming.Start<{TypeName(result.Type)}>(token => {invocation}, result =>")
+                    .AppendLine("            {");
+                if (Variable(result)) code.AppendLine($"                return {Encode(model, result, "result")};");
+                else
+                {
+                    if (result.Tag == "nullable") code.AppendLine("                *hasResult = result.HasValue ? (byte)1 : (byte)0;");
+                    code.AppendLine($"                *output = {Pack(result, "result")};").AppendLine("                return null;");
+                }
+                code.AppendLine("            });");
+            }
+            return;
+        }
         code.AppendLine("            " + (result.Tag == "void" ? "" : "var result = ") + operation + ";");
         if (Variable(result)) code.AppendLine($"            PluginServiceCall.Deliver(context, {Encode(model, result, "result")});");
         else if (result.Tag != "void")

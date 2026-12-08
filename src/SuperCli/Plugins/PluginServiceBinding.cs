@@ -27,7 +27,9 @@ public sealed class PluginServiceBinding
         this.peerName = peerName;
     }
 
-    public PluginServiceCall Enter(CancellationToken token = default)
+    public PluginServiceCall Enter(CancellationToken token = default) => Enter(token, retainChain: false);
+
+    internal PluginServiceCall Enter(CancellationToken token, bool retainChain)
     {
         var current = PluginCallChain.Current;
         var active = current?.Scope;
@@ -50,7 +52,8 @@ public sealed class PluginServiceBinding
                 call.Lifetime = admission;
                 issued = admission.Chain;
             }
-            if (!nested) call.Keep(new PluginCallChain(invocation.ServiceProvider, scope: invocation, chain: issued));
+            if (!nested || retainChain)
+                call.Keep(new PluginCallChain(invocation.ServiceProvider, scope: invocation, chain: nested ? current!.Id : issued));
             ulong chain = PluginCallChain.Current!.Id;
             call.Keep(owner.Enter(chain));
             if (invocation != owner) call.Keep(invocation.Enter(chain));
@@ -63,6 +66,7 @@ public sealed class PluginServiceBinding
             call.Context.Scope = pair.Remote;
             var bound = GetBinding(link, call.Context);
             call.SetBinding(bound, import.Slots);
+            call.Channel = link;
             return call;
         }
         catch { call.Dispose(); throw; }
@@ -114,6 +118,7 @@ public sealed unsafe class PluginServiceCall : IDisposable
     public ulong Instance => binding.Instance;
     public PluginCallSink Sink { get; }
     internal PluginServiceCall(CancellationToken token) => Sink = new(token);
+    internal ServiceChannel Channel { get; set; } = null!;
     internal IDisposable? Lifetime { private get; set; }
     internal PluginEndpoint.Lease? EndpointLease { private get; set; }
     internal void SetBinding(Binding value, int slots) => (binding, this.slots) = (value, slots);
@@ -126,9 +131,15 @@ public sealed unsafe class PluginServiceCall : IDisposable
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, slots);
         return ((nint*)(binding.Table + 1))[index];
     }
-    public void Dispose()
+    internal void EndStart()
     {
         path?.Dispose();
+        path = null;
+    }
+
+    public void Dispose()
+    {
+        EndStart();
         while (admissions.TryPop(out var admission)) admission.Dispose();
         // Releasing the last native lease can run CloseScope synchronously.
         // Drop our own managed scope admissions before that callback can wait for them.

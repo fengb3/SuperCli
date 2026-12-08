@@ -108,7 +108,7 @@ public sealed class PluginServiceBindingTests
             public void Dispose() { GC.KeepAlive(root); HostSetup.Trace("host scope"); }
         }
         """;
-    private sealed class Module(string id, string source = PluginSource, string? assemblyName = null, PluginCommand[]? commands = null,
+    internal sealed class Module(string id, string source = PluginSource, string? assemblyName = null, PluginCommand[]? commands = null,
         bool independentRuntime = false)
     {
         private readonly GeneratorFixture fixture = new([source], true, id, assemblyName: assemblyName ?? id);
@@ -439,12 +439,15 @@ public sealed class PluginServiceBindingTests
 
     private static PluginApplicationSession Build(params Module[] modules) => Build(Host.Value, modules);
 
-    private static PluginApplicationSession Build(Assembly host, params Module[] modules)
+    private static PluginApplicationSession Build(Assembly host, params Module[] modules) =>
+        Build(new HostCommandCatalog("", "", [], [], []), host, modules);
+
+    internal static PluginApplicationSession Build(HostCommandCatalog? commands, Assembly host, params Module[] modules)
     {
         var services = new ServiceCollection();
         host.GetType("HostSetup")!.GetMethod("Configure")!.CreateDelegate<Action<IServiceCollection>>()(services);
         var catalog = Catalog(host);
-        return new(new HostCommandCatalog("", "", [], [], []), modules.Select(m => m.Registration()).ToArray(), catalog.Reconcile(services), services,
+        return new(commands, modules.Select(m => m.Registration()).ToArray(), catalog.Reconcile(services), services,
             new ServiceProviderOptions { ValidateScopes = true }, (p, h, o) => modules.Single(m => m.Id == p.Manifest.Id).Connect(p, h, o));
     }
 

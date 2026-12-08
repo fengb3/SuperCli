@@ -217,11 +217,21 @@ internal sealed class PluginCallChain : IDisposable
         Active.Value = this;
     }
 
-    public void Dispose()
+    internal void RestoreAmbient()
     {
-        ended = true;
         Active.Value = previous;
         bindingPath?.Dispose();
+    }
+
+    public void Dispose()
+    {
+        RestoreAmbient();
+        Release();
+    }
+
+    internal void Release()
+    {
+        ended = true;
         scopeAdmission?.Dispose();
         applicationAdmission?.Dispose();
     }
