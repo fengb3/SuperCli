@@ -14,6 +14,47 @@ namespace SuperCli.PluginTests;
 public sealed class PluginPackageTests(PublishedPluginFixture fixture)
 {
     [Fact]
+    public void PackagedServiceConsumersProcessTwoJobsAfterInstallation()
+    {
+        var worker = fixture.CreateProject("WorkerHost");
+        var output = Path.Combine(worker, "out");
+        DotNet(worker, "publish", "-c", "Release", "-r", fixture.Rid, "--self-contained", "false",
+            "-p:PublishAot=false", "-p:JsonSerializerIsReflectionEnabledByDefault=false", "-o", output).EnsureSuccess();
+        var plugins = Directory.CreateDirectory(Path.Combine(output, "plugins")).FullName;
+        void Run(string scenario)
+        {
+            var result = DotNet(worker, Path.Combine(output, "WorkerHost.dll"), scenario);
+            result.EnsureSuccess();
+            Assert.Contains($"PASS {scenario}", result.Stdout);
+        }
+        Run("empty");
+        fixture.VerifyRestoredCandidates(worker, "SuperCli");
+        var binaries = new[] { Path.Combine(output, OperatingSystem.IsWindows() ? "WorkerHost.exe" : "WorkerHost"),
+            Path.Combine(output, "WorkerHost.dll") };
+        var before = fixture.Snapshot("host-only", binaries);
+        foreach (string name in new[] { "ExporterA", "ExporterB" })
+        {
+            var project = fixture.CreateProject(name);
+            var publish = Path.Combine(project, "native-output");
+            var install = Directory.CreateDirectory(Path.Combine(plugins, name)).FullName;
+            DotNet(project, "publish", "-c", "Release", "-r", fixture.Rid, "-o", publish,
+                "-p:EnableAotAnalyzer=true", "-p:EnableTrimAnalyzer=true", "-p:PublishTrimmed=true",
+                "-p:ILLinkTreatWarningsAsErrors=true", "-p:IlcTreatWarningsAsErrors=true",
+                "-p:JsonSerializerIsReflectionEnabledByDefault=false").EnsureSuccess();
+            fixture.VerifyRestoredCandidates(project, "SuperCli", "SuperCli.PluginSdk");
+            var manifestName = name + ".supercli.json";
+            using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(publish, manifestName)));
+            var library = manifest.RootElement.GetProperty("library").GetString()!;
+            foreach (var file in new[] { manifestName, library })
+                File.Copy(Path.Combine(publish, file), Path.Combine(install, file));
+            Assert.Equal(name == "ExporterA" ? 0 : 1, manifest.RootElement.GetProperty("commands").GetArrayLength());
+            Run(name == "ExporterA" ? "one" : "jobs");
+        }
+        Run("scope-drain");
+        Assert.Equal(before, fixture.Snapshot("installed", binaries));
+    }
+
+    [Fact]
     public void IndependentPackagePublishesPairedManifestAndNativeExport()
     {
         var project = fixture.CreateProject();
@@ -105,7 +146,9 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
         var project = fixture.CreateProject();
         var csproj = Path.Combine(project, "MathExtras.csproj");
         File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("<PublishAot>true</PublishAot>", ""));
-        var result = DotNet(project, "publish", "-c", "Release", "-r", fixture.Rid);
+        // An unrelated consumer's restored runtime pack must not mask the SDK diagnostic.
+        var result = DotNet(project, "publish", "-c", "Release", "-r", fixture.Rid,
+            "-p:RestorePackagesPath=" + Path.Combine(fixture.Root, "cold-cache"));
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("Set PublishAot to true in the plugin project", result.Stdout + result.Stderr);
     }

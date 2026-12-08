@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../ServiceContracts/ServiceContracts.csproj" />
     <PackageReference Include="SuperCli" Version="$(SuperCliVersion)" />
     <Compile Remove="HostCommands.cs" Condition="'$(FixturePureHost)' == 'true'" />
     <Compile Remove="ProfileOptions.cs" Condition="'$(FixtureProfile)' != 'true'" />

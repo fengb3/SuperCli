@@ -7,6 +7,10 @@
   <UsingTask TaskName="SuperCli.PluginSdk.WritePluginManifest"
              AssemblyFile="$(MSBuildThisFileDirectory)../tasks/net10.0/SuperCli.PluginSdk.dll" />
 
+  <!-- dotnet publish builds first. Validate before SDK runtime-pack resolution on a cold restore. -->
+  <Target Name="SuperCliValidatePluginPublishBeforeBuild" BeforeTargets="PrepareForBuild"
+          Condition="'$(_IsPublishing)' == 'true'" DependsOnTargets="SuperCliValidatePluginPublish" />
+
   <Target Name="SuperCliValidatePluginPublish" BeforeTargets="PrepareForPublish">
     <Error Condition="'$(PublishAot)' != 'true' Or '$(ILCompilerTargetsPath)' == ''"
            Text="Set PublishAot to true in the plugin project and restore it for the target RID before publishing." />

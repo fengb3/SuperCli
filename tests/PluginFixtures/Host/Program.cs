@@ -1,4 +1,6 @@
 using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
+using Reports;
 using SuperCli;
 using SuperCli.Exceptions;
 
@@ -7,7 +9,11 @@ if (Environment.GetEnvironmentVariable("FIXTURE_CULTURE") is { } culture)
 
 try
 {
+    if (System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault)
+        throw new InvalidOperationException("JSON reflection is enabled in the CLI host.");
     var builder = CliApplication.CreateBuilder();
+    builder.Services.AddScoped<CommandJob>();
+    builder.Services.ExportScoped<IJob>(p => p.GetRequiredService<CommandJob>());
     builder.LoadPlugin(Path.Combine(AppContext.BaseDirectory, "plugins"));
     if (Environment.GetEnvironmentVariable("FIXTURE_EXTRA_PATH") is { } extraPath)
     {
@@ -24,4 +30,11 @@ catch (PluginConfigurationException e)
 {
     Console.Error.WriteLine(e.Message);
     return 1;
+}
+
+internal sealed class CommandJob : IJob
+{
+    public string Id => "cli";
+    public int Count { get; private set; }
+    public int Increment() => ++Count;
 }
