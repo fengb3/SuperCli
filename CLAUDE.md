@@ -58,7 +58,3 @@ Nested classes with `[Command]` create multi-level paths. The `FullClassCommandP
 Emitters use `Fengb3.EasyCodeBuilder` for structured code generation, except `CommandDispatchEmitter` which uses raw `StringBuilder` (recursive tree structure doesn't fit the builder pattern well).
 
 Method IDs are sanitized by replacing `.` with `_` (e.g. `SuperCli.Demo_CalcCommand_Add_0` → `SuperCli_Demo_CalcCommand_Add_0`).
-
-## Related: EasyDependencyInjection
-
-The solution also contains a separate DI source generator (`src/EasyDependencyInjection*`) with `[ServiceRegister]` and `[FromServices]` attributes. It follows the same pattern: runtime attributes library (netstandard2.0) + incremental source generator.

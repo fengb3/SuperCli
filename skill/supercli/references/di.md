@@ -72,9 +72,3 @@ This is how `public void Port(IOutputFormatter formatter)` works without `format
   long-lived service, and their per-invocation values are set by the framework before your code runs.
 - Prefer constructor injection for dependencies used by many methods; use method-parameter injection
   for one-off dependencies like `IOutputFormatter`.
-
-## Related: EasyDependencyInjection
-
-The solution also includes a separate DI source generator (`src/EasyDependencyInjection*`) with
-`[ServiceRegister]` and `[FromServices]` attributes. It is an independent companion project, not
-required to use SuperCli's DI.
