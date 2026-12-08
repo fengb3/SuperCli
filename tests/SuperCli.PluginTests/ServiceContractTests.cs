@@ -162,7 +162,9 @@ public class ServiceContractTests
     [InlineData("Node Read();", "public class Node { public int X {get;set;} public Node(){} public Node(int x){} }", "SCGEN205")]
     [InlineData("Node Read();", "public class Node { public int X; }", "SCGEN205")]
     [InlineData("Node<int> Read();", "public class Node<T> { public Node<T[]> Child {get;init;} }", "SCGEN205")]
+    [InlineData("Node<int> Read();", "public record Box<T>(T Item); public record Node<T>(Box<Node<T[]>> Child);", "SCGEN205")]
     [InlineData("int Value { get; protected set; }", "", "SCGEN204")]
+    [InlineData("int Count { get; init; }", "", "SCGEN204")]
     [InlineData("static int Read() => 0;", "", "SCGEN204")]
     public void InvalidContractReportsTheMemberAndSkipsItsCodec(string member, string dto, string diagnosticId)
     {
@@ -255,6 +257,92 @@ public class ServiceContractTests
             }
             """;
         Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+    }
+
+    [Theory]
+    [InlineData("Box<int> Seed(); Box<Middle> Read();")]
+    [InlineData("Box<Middle> Read(); Box<int> Seed();")]
+    public void FiniteGenericDtoGraphIsIndependentOfDiscoveryOrder(string slots)
+    {
+        var fixture = Fixture("public record Box<T>(T Item); public record Middle(Box<int> Item);" +
+            "public interface IWire { " + slots + " }");
+        var model = Model(fixture.Compilation);
+        Assert.Equal(3, model.Values.Count(v => v.Dto != null));
+        fixture.Emit();
+    }
+
+    [Fact]
+    public void InheritedGenericPropertiesOnlyExpandTransmittedArguments()
+    {
+        var fixture = Fixture("""
+            public record Marker<T>();
+            public class Base<T> { public T Item { get; init; } }
+            public class Wrapper<T> : Base<Marker<Wrapper<T[]>>> { }
+            public interface IWire { Wrapper<int> Read(); }
+            """);
+        var model = Model(fixture.Compilation);
+        Assert.Equal(2, model.Values.Count(v => v.Dto != null));
+        fixture.Emit();
+    }
+
+    [Fact]
+    public void ApplicationExceptionsFromNestedDtoConstructionRetainTheirType()
+    {
+        var fixture = Fixture("""
+            public class Item {
+                public Item(int x) { if (x < 0) throw new System.FormatException("constructor"); X = x; }
+                public int X { get; set; }
+                public int Y { get => 0; init { if (value < 0) throw new System.InvalidOperationException("initializer"); } }
+            }
+            public interface IWire { Item[] Read(); }
+            """);
+        var model = Model(fixture.Compilation);
+        var codec = model.CodecName(model.Slots.Single().Result);
+        var harness = $$"""
+            public static class Harness {
+                public static bool Run() {
+                    try { {{codec}}.Decode("[{\"X\":-1,\"Y\":0}]"u8); return false; }
+                    catch (System.FormatException e) when (e.Message == "constructor") { }
+                    try { {{codec}}.Decode("[{\"X\":0,\"Y\":-1}]"u8); return false; }
+                    catch (System.InvalidOperationException e) when (e.Message == "initializer") { }
+                    try { {{codec}}.Decode("[{\"X\":\"wrong\",\"Y\":0}]"u8); return false; }
+                    catch (System.Text.Json.JsonException) { return true; }
+                }
+            }
+            """;
+        Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+    }
+
+    [Fact]
+    public void DeeplyNestedFiniteDataRoundTrips()
+    {
+        const int depth = 70;
+        var fixture = Fixture("public interface IWire { int" + string.Concat(Enumerable.Repeat("[]", depth)) + " Read(); }");
+        var model = Model(fixture.Compilation);
+        var codec = model.CodecName(model.Slots.Single().Result);
+        var json = new string('[', depth) + "42" + new string(']', depth);
+        var harness = $$"""
+            using System;
+            public static class Harness {
+                public static bool Run() => {{codec}}.Encode({{codec}}.Decode("{{json}}"u8)).AsSpan().SequenceEqual("{{json}}"u8);
+            }
+            """;
+        Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+    }
+
+    [Fact]
+    public void GlobalDtoNamesCanMatchFrameworkCodecTypes()
+    {
+        var fixture = Fixture("""
+            public record JsonException(long Value);
+            public record JsonTokenType(JsonException Error);
+            public record Utf8JsonReader(JsonTokenType State);
+            public record Utf8JsonWriter(Utf8JsonReader Reader);
+            public record UTF8Encoding(string Text);
+            public record List<T>(T Item);
+            public interface IWire { List<Utf8JsonWriter>[] Read(); UTF8Encoding Text(); }
+            """);
+        fixture.Emit();
     }
 
     private static bool Run(Compilation compilation)

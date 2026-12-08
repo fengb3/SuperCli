@@ -80,6 +80,8 @@ internal sealed class ServiceContractModel
                             slots.Add(ServiceSlot.Create(method, "method", shapes));
                             break;
                         case IPropertySymbol { IsIndexer: false } property:
+                            if (property.SetMethod?.IsInitOnly == true)
+                                throw ServiceShapeError.Member(property, "init-only service accessors cannot be invoked on a bound instance");
                             if (property.GetMethod is { DeclaredAccessibility: not Accessibility.Public } ||
                                 property.SetMethod is { DeclaredAccessibility: not Accessibility.Public })
                                 throw ServiceShapeError.Member(property, "property accessors must be public");

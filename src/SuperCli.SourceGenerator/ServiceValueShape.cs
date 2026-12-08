@@ -15,6 +15,12 @@ internal sealed class ServiceValueShape(ITypeSymbol type, string tag, ServiceVal
     // Array element, nullable underlying type, or enum storage type.
     internal ServiceValueShape? Element { get; } = element;
     internal ServiceDtoShape? Dto { get; } = dto;
+    internal int JsonDepth { get; } = tag switch
+    {
+        "array" => 1 + element!.JsonDepth,
+        "dto" => 1 + dto!.Properties.Select(p => p.Shape.JsonDepth).DefaultIfEmpty().Max(),
+        _ => 0
+    };
     internal static readonly IComparer<ServiceValueShape> Order = Comparer<ServiceValueShape>.Create(Compare);
 
     internal static int Compare(ServiceValueShape a, ServiceValueShape b)
@@ -72,6 +78,9 @@ internal sealed class ServiceShapeBuilder
     internal IEnumerable<ServiceValueShape> Values => _values.Values;
 
     internal ServiceValueShape Get(ITypeSymbol type, IMethodSymbol member, string path)
+        => Get(type, member, path, new TypeOrigin(type));
+
+    private ServiceValueShape Get(ITypeSymbol type, IMethodSymbol member, string path, TypeOrigin origin)
     {
         if (_values.TryGetValue(type, out var existing)) return existing;
 
@@ -79,14 +88,14 @@ internal sealed class ServiceShapeBuilder
         ServiceValueShape shape;
         if (tag != null) shape = new ServiceValueShape(type, tag);
         else if (type is IArrayTypeSymbol { IsSZArray: true } array)
-            shape = new ServiceValueShape(type, "array", Get(array.ElementType, member, path + "[]"));
+            shape = new ServiceValueShape(type, "array", Get(array.ElementType, member, path + "[]", origin.Element()));
         else if (type is INamedTypeSymbol { EnumUnderlyingType: { } storage })
             shape = new ServiceValueShape(type, "enum", Get(storage, member, path));
         else if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
             shape = new ServiceValueShape(type, "nullable", Get(nullable.TypeArguments[0], member, path));
         else if (type is INamedTypeSymbol { TypeKind: TypeKind.Class, SpecialType: SpecialType.None } dto &&
                  !IsPlatformClass(dto))
-            shape = new ServiceValueShape(type, "dto", dto: BuildDto(dto, member, path));
+            shape = new ServiceValueShape(type, "dto", dto: BuildDto(dto, member, path, origin));
         else if (_visiting.Count != 0)
             throw ServiceShapeError.Shape(member, path, $"unsupported property type '{type}'");
         else throw ServiceShapeError.Member(member, $"unsupported type '{type}' at '{path}'");
@@ -143,17 +152,13 @@ internal sealed class ServiceShapeBuilder
         return false;
     }
 
-    private ServiceDtoShape BuildDto(INamedTypeSymbol dto, IMethodSymbol member, string path)
+    private ServiceDtoShape BuildDto(INamedTypeSymbol dto, IMethodSymbol member, string path, TypeOrigin origin)
     {
         ServiceShapeError Error(string reason) => ServiceShapeError.Shape(member, path, $"DTO '{dto}': {reason}");
         if (dto.IsAbstract || !PubliclyVisible(dto))
             throw Error("a concrete public class is required");
-        // Box<Box<int>> can terminate by descending into its type argument. Reject a
-        // repeated generic definition that is equal or growing (Node<T> -> Node<T[]>).
-        foreach (var ancestor in _visiting)
-            if (SymbolEqualityComparer.Default.Equals(dto.OriginalDefinition, ancestor.OriginalDefinition) &&
-                !ContainsTypeArgument(ancestor, dto))
-                throw Error("recursive DTO");
+        if (origin.Expands(dto.OriginalDefinition) || _visiting.Contains(dto, SymbolEqualityComparer.Default))
+            throw Error("recursive DTO");
         _visiting.Add(dto);
         try
         {
@@ -174,7 +179,8 @@ internal sealed class ServiceShapeBuilder
                         overridden.Add(parent);
                 }
             }
-            var fields = properties.Values.Select(p => new ServiceDtoProperty(p, Get(p.Type, member, path + "." + p.Name)))
+            var fields = properties.Values.Select(p => new ServiceDtoProperty(p,
+                    Get(p.Type, member, path + "." + p.Name, origin.Property(p))))
                 .ToImmutableArray();
             var candidates = dto.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public)
                 .Select(c => (Constructor: c, Mappings: MatchConstructor(c, fields)))
@@ -212,12 +218,47 @@ internal sealed class ServiceShapeBuilder
         return true;
     }
 
-    private static bool ContainsTypeArgument(ITypeSymbol owner, INamedTypeSymbol target)
+    // Follow the declaration that introduced each type, including type arguments.
+    // Expanding Node<T>.Child: Node<T[]> revisits Node's definition. Unwrapping
+    // Box<T>.Item: T instead resumes at the origin of T, which can be a finite input.
+    private sealed class TypeOrigin
     {
-        if (owner is IArrayTypeSymbol array)
-            return SymbolEqualityComparer.Default.Equals(array.ElementType, target) || ContainsTypeArgument(array.ElementType, target);
-        if (owner is not INamedTypeSymbol named) return false;
-        return named.TypeArguments.Any(a => SymbolEqualityComparer.Default.Equals(a, target) || ContainsTypeArgument(a, target))
-            || named.ContainingType != null && ContainsTypeArgument(named.ContainingType, target);
+        private readonly ITypeSymbol _type;
+        private readonly ImmutableHashSet<INamedTypeSymbol> _definitions;
+        private readonly ImmutableDictionary<ITypeParameterSymbol, TypeOrigin> _arguments;
+
+        internal TypeOrigin(ITypeSymbol type) : this(type,
+            ImmutableHashSet.Create<INamedTypeSymbol>(SymbolEqualityComparer.Default),
+            ImmutableDictionary.Create<ITypeParameterSymbol, TypeOrigin>(SymbolEqualityComparer.Default)) { }
+
+        private TypeOrigin(ITypeSymbol type, ImmutableHashSet<INamedTypeSymbol> definitions,
+            ImmutableDictionary<ITypeParameterSymbol, TypeOrigin> arguments)
+            => (_type, _definitions, _arguments) = (type, definitions, arguments);
+
+        internal bool Expands(INamedTypeSymbol definition) => _definitions.Contains(definition);
+
+        private TypeOrigin Resolve(ITypeSymbol type) =>
+            type is ITypeParameterSymbol parameter ? _arguments[parameter] : new TypeOrigin(type, _definitions, _arguments);
+
+        internal TypeOrigin Element() => Resolve(((IArrayTypeSymbol)_type).ElementType);
+
+        internal TypeOrigin Property(IPropertySymbol property)
+        {
+            var current = this;
+            var declaringType = property.ContainingType.OriginalDefinition;
+            var definitions = _definitions.Add(((INamedTypeSymbol)_type).OriginalDefinition);
+            while (true)
+            {
+                var named = (INamedTypeSymbol)current._type;
+                var args = current._arguments.ToBuilder();
+                for (var part = named; part != null; part = part.ContainingType)
+                    for (var i = 0; i < part.Arity; i++)
+                        args[part.OriginalDefinition.TypeParameters[i]] = current.Resolve(part.TypeArguments[i]);
+                var declaration = new TypeOrigin(named, definitions, args.ToImmutable());
+                if (SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, declaringType))
+                    return declaration.Resolve(property.OriginalDefinition.Type);
+                current = declaration.Resolve(named.OriginalDefinition.BaseType!);
+            }
+        }
     }
 }
