@@ -20,6 +20,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
     private readonly bool validateScopes;
     private readonly Func<PluginRegistration, Endpoint, HostOffers, Endpoint> connect;
     internal RegisteredServices HostServices { get; }
+    internal BindingWaitGraph BindingWaits { get; } = new();
     internal PluginRegistration[] Providers { get; }
     public IServiceProvider Services => root;
     public PluginCommandTree? Commands { get; }

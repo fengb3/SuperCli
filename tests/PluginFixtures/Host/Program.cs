@@ -12,6 +12,7 @@ try
     if (System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault)
         throw new InvalidOperationException("JSON reflection is enabled in the CLI host.");
     var builder = CliApplication.CreateBuilder();
+    builder.Services.ImportService<IReport>();
     builder.Services.AddScoped<CommandJob>();
     builder.Services.ExportScoped<IJob>(p => p.GetRequiredService<CommandJob>());
     builder.LoadPlugin(Path.Combine(AppContext.BaseDirectory, "plugins"));
@@ -34,7 +35,8 @@ catch (PluginConfigurationException e)
 
 internal sealed class CommandJob(CommandExecuteContext context) : IJob
 {
-    public string Id => context.OutputFormat;
+    public string Id => Environment.GetEnvironmentVariable("FIXTURE_JOB_FAILURE") == "1"
+        ? throw new InvalidOperationException("Command job unavailable.") : context.OutputFormat;
     public int Count { get; private set; }
     public int Increment() => ++Count;
 }

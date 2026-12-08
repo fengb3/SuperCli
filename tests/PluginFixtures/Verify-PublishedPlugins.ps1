@@ -51,7 +51,7 @@ function Invoke-Checked([string]$Exe, [string[]]$Argv, [int]$Exit = 0, [hashtabl
         $info.Environment['MSBUILDDISABLENODEREUSE'] = '1'
     }
     foreach ($item in $Argv) { $info.ArgumentList.Add($item) }
-    foreach ($key in @('FIXTURE_CULTURE', 'FIXTURE_EXTRA_PATH', 'FIXTURE_RECOVER')) {
+    foreach ($key in @('FIXTURE_CULTURE', 'FIXTURE_EXTRA_PATH', 'FIXTURE_RECOVER','FIXTURE_JOB_FAILURE')) {
         [void]$info.Environment.Remove($key)
     }
     foreach ($key in $Environment.Keys) { $info.Environment[$key] = $Environment[$key] }
@@ -281,7 +281,15 @@ foreach ($name in 'ExporterA','ExporterB') {
     }
     foreach ($dir in $flavors) {
         Install-Plugin $out $dir $name
-        if ($isA) { Test-Average $dir } else { Assert-Command $dir @('reports','count','--output','markdown') 'host job markdown count 1' }
+        if ($isA) {
+            Test-Average $dir
+            $fault = Run-Host $dir @('client','write') 1
+            Assert-Contains $fault.stderr @("Plugin 'ExporterA'", 'IReport.Bind', 'IHostGate')
+        } else {
+            Assert-Command $dir @('reports','count','--output','markdown') 'host job markdown count 1'
+            $fault = Run-Host $dir @('reports','count') 1 @{FIXTURE_JOB_FAILURE='1'}
+            Assert-Contains $fault.stderr @("Plugin 'ExporterB'", "Plugin 'Host'", 'IJob.get_Id', 'Command job unavailable.')
+        }
     }
 }
 
@@ -485,6 +493,8 @@ foreach ($dir in $flavors) {
     Assert-Equal ($ctrl.stdout.TrimEnd() -split '\r?\n' -join $nl) (@('ready','cancelled',"stderr=''",'exit=130') -join $nl)
     Assert-Equal $ctrl.stderr ''
     Write-Host "Ctrl+C $($ctrl.stdout.TrimEnd())"
+    $localCtrl = Invoke-Checked py @('-X','utf8',(Join-Path $PSScriptRoot 'Send-TestCtrlC.py'),'ready',"$dir/Host.exe",'client','wait')
+    Assert-Contains $localCtrl.stdout @("stderr=''",'exit=130')
     Test-Average $dir
 }
 $after = Get-HostHashes 'installed'

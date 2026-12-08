@@ -34,6 +34,13 @@ internal static class ServiceProxyEmitter
                 }
 
             """);
+        if (model.Disposable || model.AsyncDisposable)
+        {
+            code.AppendLine("    private volatile bool disposed;");
+            if (model.Disposable) code.AppendLine("    void global::System.IDisposable.Dispose() => disposed = true;");
+            if (model.AsyncDisposable)
+                code.AppendLine("    global::System.Threading.Tasks.ValueTask global::System.IAsyncDisposable.DisposeAsync() { disposed = true; return default; }");
+        }
         var properties = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         for (int i = 0; i < model.Slots.Length; i++)
         {
@@ -56,6 +63,8 @@ internal static class ServiceProxyEmitter
             }
             else code.AppendLine($"    {result} {declaring}.@{member.Name}({parameters}) => Invoke{i}({Join(args)});");
             code.AppendLine($"    private {result} Invoke{i}({parameters})").AppendLine("    {");
+            if (model.Disposable || model.AsyncDisposable)
+                code.AppendLine("        global::System.ObjectDisposedException.ThrowIf(disposed, this);");
             EmitSend(code, model, slot, i);
             code.AppendLine("    }");
             EmitReceive(code, model, slot, i);

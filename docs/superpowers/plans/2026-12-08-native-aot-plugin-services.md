@@ -101,7 +101,7 @@
 | Slice（16） | `byte* data@0, i32 count@8, u8 isNull@12, zero[3]@13`。count 为字节数且 ≥0，正数须有指针，null 必须是 (0,0,1)，空值为 (0,0,0)。 |
 | Endpoint（24）、ConnectIn（56） | Endpoint 为 Header、`u64 connection@8, Mgmt* table@16`。ConnectIn 为 Header、`byte expectedCatalogSha256[32]@8, Endpoint* host@40, Slice* hostOffers@48`。hostOffers 是包含 `exports` 和布尔字段 `validateScopes` 的 UTF-8 JSON 对象。插件按本地导入取交集，并采用宿主的作用域校验设置。插件核对自身编译期 catalogId 后提交 output。两端都验证对方管理表。 |
 | Mgmt（64） | Header 后的 7 个函数地址依次为 OpenScope@8、CloseScope@16、Bind@24、Release@32、Execute@40、Cancel@48、Close@56。 |
-| 宿主反向服务管理表（80） | 保留上述 64 字节前缀，Header.byteSize 写 80。追加 EnterCall@64、LeaveCall@72 两个 Cdecl 指针。宿主向本连接提供匹配的服务时发布扩展表。插件在建立容器前校验长度及两个非空槽；没有匹配服务的连接和纯命令端仍支持 64 字节表。插件自己的管理表可保持 64 字节。 |
+| 宿主反向服务管理表（88） | 保留上述 64 字节前缀，Header.byteSize 写 88。追加 EnterCall@64、LeaveCall@72、BeginWait@80 三个 Cdecl 指针。宿主向本连接提供匹配的服务时发布扩展表。插件在建立容器前校验长度及三个非空槽；没有匹配服务的连接和纯命令端仍支持 64 字节表。插件自己的管理表可保持 64 字节。 |
 | 反向调用票据（16） | `u64 ticket@0, u64 chain@8`。两者非零，ticket 只能在签发它的连接释放。 |
 | Binding（32）、ContractTable（40+N×P） | Binding 为 Header、`u64 instance@8, ContractTable* table@16, u32 tableBytes@24, u32 reserved@28`。表为 Header、`byte contractSha256[32]@8`、从偏移 40 起的 N 个必需非空函数地址。绑定须核对请求的契约 ID、版本、双重表长及指纹。任一失败均在读业务槽前结束。 |
 | Call（64） | Header、`u64 chain@8, scope@16, operation@24, sinkId@32, deliverFn*@40, isCancelledFn*@48, u32 flags@56, u32 reserved@60`。scope 在接收端的当前连接命名空间内。flags 位 0 表示启动前已请求取消，位 1 表示携带绑定路径，其他位为 0。链 ID 由宿主统一签发，所有嵌套和反向调用沿用链身份。本地另存链与任务作用域的映射。 |
@@ -116,7 +116,8 @@
 | Bind / Release | `(C, S ownerScope, Slice* request, Call*, Binding* outBinding)` / `(C, I, Call*)` |
 | Execute / Cancel / Close | `(C, S, Slice* commandRequest, Call*, i32* exitCode)` / `(C, O)` / `(C, Call*)`。Execute 的退出码与协议状态分开。 |
 | 宿主 EnterCall / LeaveCall | `(C, S owner, S invocation, u64 inheritedChain, Call* error, Ticket* output) -> i32` / `(C, u64 ticket) -> i32`。顶层传 inheritedChain=0，宿主签发新链；嵌套传入原链并核对返回同一 ID。error 仅交付诊断，其临时 ID 不参与准入。EnterCall 失败时输出归零并撤销部分准入。成功时宿主保留应用、绑定所属作用域、调用作用域和端点租约。插件在绑定或编码输入之前获得票据，在调用完成且本地租约退出之后释放。关闭拒绝新顶层调用，仍允许已受理链回入，并等票据排空。LeaveCall 移除活跃票据，无需保留历史；过期或跨连接票据返回 Closed。管理 OpenScope、CloseScope 和连接关闭使用宿主签发的独立链。 |
-| 普通方法、访问器 | `(I, Call*, 契约入参…, 固定结果的 out 指针…)->i32`。void/变长结果省去 out。属性 get/set 各占一槽。末尾 CancellationToken 映射到 Call 控制字段。 |
+| 宿主 BeginWait | `(C, u64 admissionTicket, Call* path, u64* waitTicket) -> i32`。反向代理在解析导出委托期间等待另一个正在绑定的代理时调用。宿主核对连接、活动票据和链，并复制至少两个 token 的绑定路径，最后一项为等待目标。宿主和插件的等待关系按应用统一检查；成环即失败。成功时返回独立票据，等待结束立即通过 LeaveCall 释放。无绑定祖先的调用者直接共享已有绑定结果。 |
+| 普通方法、访问器 | `(I, Call*, 契约入参…, 固定结果的 out 指针…)->i32`。void/变长结果省去 out。属性 get/set 各占一槽。继承的标准 IDisposable.Dispose 和 IAsyncDisposable.DisposeAsync 只在本地使代理失效。两者无原生槽；具有任一接口时，在规范化契约字节末尾依次附加两个单字节布尔值，分别表示是否支持同步、异步释放。末尾 CancellationToken 映射到 Call 控制字段。 |
 | 异步启动 | `(I, Call* operationCall, Call* startError, 契约入参…, 固定结果的 out 指针…)->i32`。拒绝时只向 startError 交付原因。受理后用 operationCall 的 deliver 通知终态。 |
 | 调用方回调 | `deliver(u64 sinkId, i32 status, Slice* payload)->void`、`isCancelled(u64 sinkId)->i32`。deliver 内复制 payload。错误体是含 pluginId、contractId、member、reason 的 UTF-8 JSON。同步固定结果只写 out，变长结果或错误仅交付一次。异步成功和取消也须通知完成。 |
 

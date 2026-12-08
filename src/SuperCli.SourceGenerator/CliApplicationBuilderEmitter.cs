@@ -158,6 +158,15 @@ public static class CliApplicationBuilderEmitter
                         Console.Error.WriteLine(ex.Message);
                         return 1;
                     }
+                    catch (global::SuperCli.Exceptions.PluginServiceException ex)
+                    {
+                        Console.Error.WriteLine(ex.Message);
+                        return 1;
+                    }
+                    catch (global::System.OperationCanceledException) when (cts.IsCancellationRequested)
+                    {
+                        return 130;
+                    }
                     finally
                     {
                         Console.CancelKeyPress -= cancelHandler;

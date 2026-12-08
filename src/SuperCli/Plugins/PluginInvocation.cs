@@ -108,7 +108,7 @@ public static class PluginInvocation
             return 1;
         }
         var location = commandName == null ? "" : $" command '{commandName}'";
-        var reason = ex is PluginRequestException ? ex.Message : $"Unexpected {ex.GetType().Name}.";
+        var reason = ex is PluginRequestException or PluginServiceException ? ex.Message : $"Unexpected {ex.GetType().Name}.";
         WriteError($"Plugin '{id}'{location} failed: {reason}");
         return 1;
     }

@@ -18,11 +18,16 @@ internal sealed class ServiceContractModel
     internal byte[] CanonicalBytes { get; }
     internal byte[] Hash { get; }
     internal string GeneratedName { get; }
+    internal bool Disposable { get; }
+    internal bool AsyncDisposable { get; }
 
     private ServiceContractModel(INamedTypeSymbol contract, List<ServiceSlot> slots, ServiceShapeBuilder shapes)
     {
         Contract = contract;
         ContractId = ServiceRegistrationScanner.GetContractIdentity(contract);
+        var interfaces = contract.AllInterfaces.Concat(new[] { contract });
+        Disposable = interfaces.Any(i => i.SpecialType == SpecialType.System_IDisposable);
+        AsyncDisposable = interfaces.Any(i => ServiceShapeBuilder.IsFrameworkType(i, "System.IAsyncDisposable"));
         slots.Sort(ServiceSlot.Compare);
         Slots = slots.ToImmutableArray();
         Values = new SortedSet<ServiceValueShape>(shapes.Values, ServiceValueShape.Order).ToImmutableArray();
@@ -46,6 +51,12 @@ internal sealed class ServiceContractModel
                     property.Shape.Write(writer);
                 }
             }
+            // Local lifetime members affect compatibility but occupy no native slots.
+            if (Disposable || AsyncDisposable)
+            {
+                writer.Write(Disposable);
+                writer.Write(AsyncDisposable);
+            }
         }
         CanonicalBytes = buffer.ToArray();
         using var sha = SHA256.Create();
@@ -66,6 +77,8 @@ internal sealed class ServiceContractModel
         var valid = true;
         foreach (var type in contract.AllInterfaces.Concat(new[] { contract }))
         {
+            if (type.SpecialType == SpecialType.System_IDisposable || ServiceShapeBuilder.IsFrameworkType(type, "System.IAsyncDisposable"))
+                continue;
             foreach (var member in type.GetMembers())
             {
                 if (member is IMethodSymbol { AssociatedSymbol: not null } || member is INamedTypeSymbol) continue;

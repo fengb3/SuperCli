@@ -18,7 +18,7 @@ public sealed unsafe class PluginAbiTests
         Layout<ConnectIn>(56, ("Header", 0), ("ExpectedCatalogSha256", 8), ("Host", 40), ("HostOffers", 48));
         Layout<Mgmt>(64, ("Header", 0), ("OpenScope", 8), ("CloseScope", 16), ("Bind", 24),
             ("Release", 32), ("Execute", 40), ("Cancel", 48), ("Close", 56));
-        Layout<HostCallAdmission.Management>(80, ("Base", 0), ("Enter", 64), ("Leave", 72));
+        Layout<HostCallAdmission.Management>(88, ("Base", 0), ("Enter", 64), ("Leave", 72), ("BeginWait", 80));
         Layout<HostCallAdmission.Ticket>(16, ("Id", 0), ("Chain", 8));
         Layout<Binding>(32, ("Header", 0), ("Instance", 8), ("Table", 16), ("TableBytes", 24), ("Reserved", 28));
         Layout<ContractTable>(40, ("Header", 0), ("ContractSha256", 8));
@@ -32,6 +32,7 @@ public sealed unsafe class PluginAbiTests
     [InlineData("base")]
     [InlineData("enter")]
     [InlineData("leave")]
+    [InlineData("wait")]
     public void ReverseCallAdmissionRejectsIncompleteExtension(string fault)
     {
         var endpoint = new Provider().Publish();
@@ -40,6 +41,7 @@ public sealed unsafe class PluginAbiTests
         table.Base.Header.ByteSize = fault == "base" ? (uint)sizeof(Mgmt) : (uint)sizeof(HostCallAdmission.Management);
         if (fault != "enter") table.Enter = (delegate* unmanaged[Cdecl]<ulong, ulong, ulong, ulong, Call*, HostCallAdmission.Ticket*, int>)1;
         if (fault != "leave") table.Leave = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)1;
+        if (fault != "wait") table.BeginWait = (delegate* unmanaged[Cdecl]<ulong, ulong, Call*, ulong*, int>)1;
         var candidate = endpoint;
         candidate.Table = &table.Base;
         Assert.Throws<PluginConfigurationException>(() => HostCallAdmission.Validate(candidate));

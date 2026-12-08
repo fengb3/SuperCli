@@ -29,6 +29,7 @@ internal static unsafe class BindingPath
     private static readonly AsyncLocal<BindingToken[]?> Active = new();
     internal static bool IsActive => Active.Value is { Length: > 0 };
     internal static bool Contains(BindingToken token) => Active.Value?.Contains(token) == true;
+    internal static BindingToken[] ToWaitPath(BindingToken target) => [.. Active.Value!, target];
     internal static IDisposable Push(BindingToken token) => Install([.. Active.Value ?? [], token])!;
 
     internal static IDisposable? Install(BindingToken[]? value)
@@ -59,12 +60,14 @@ internal static unsafe class BindingPath
     internal sealed class Buffer : IDisposable
     {
         private GCHandle pin;
-        internal ServiceCallFrame Frame(Call call)
+        internal ServiceCallFrame Frame(Call call) => Frame(call, Active.Value);
+
+        internal ServiceCallFrame Frame(Call call, BindingToken[]? path)
         {
             call.Header = Header.For<Call>();
             call.Flags &= ~Present;
             var frame = new ServiceCallFrame { Context = call };
-            if (Active.Value is not { Length: > 0 } path) return frame;
+            if (path is not { Length: > 0 }) return frame;
             if (pin.IsAllocated) throw new InvalidOperationException("A service invocation already owns its binding path.");
             pin = GCHandle.Alloc(path, GCHandleType.Pinned);
             frame.Context.Header = Header.For<ServiceCallFrame>();

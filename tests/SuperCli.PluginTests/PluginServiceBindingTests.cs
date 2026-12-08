@@ -26,6 +26,7 @@ public interface IBindingProbe : IFirst, ISecond
 }
 public interface ICallback { string Echo(string input); int Inspect(CountedValue value); }
 public interface IHidden { void Hidden(); }
+public interface ILifetimeProbe : IDisposable, IAsyncDisposable { int Read(); }
 
 public sealed class PluginServiceBindingTests
 {
@@ -241,6 +242,109 @@ public sealed class PluginServiceBindingTests
             }
         }
         finally { release.Set(); await work; trace.SetValue(null, previous); }
+    }
+
+    [Fact]
+    public async Task IndependentConcurrentResolversCannotWaitOnEachOther()
+    {
+        Module Create(string id) => new(id, PluginSource.Replace("Observe.Trace(\"bind\");",
+            $"p.GetRequiredService<ICallback>().Echo(\"{id}\");"), independentRuntime: true);
+        var host = new GeneratorFixture([HostSource.Replace("HostSetup.Trace(\"echo\")", "HostSetup.Trace(value)")],
+            assemblyName: "ConcurrentCycleHost").Emit();
+        var app = Build(host, Create("Alpha"), Create("Beta"));
+        var scope = app.CreateAsyncScope();
+        var probes = scope.ServiceProvider.GetServices<IBindingProbe>().ToArray();
+        Assert.Equal(2, probes.Length);
+        using var bothResolvers = new Barrier(2);
+        host.GetType("HostSetup")!.GetField("Trace")!.SetValue(null, (Action<string>)(id =>
+        {
+            if (id is not ("Alpha" or "Beta")) return;
+            Assert.True(bothResolvers.SignalAndWait(TimeSpan.FromSeconds(10)));
+            _ = probes[id == "Alpha" ? 1 : 0].Count;
+        }));
+        var calls = probes.Select(probe => Task.Factory.StartNew(() =>
+            Record.Exception(() => probe.Count), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+        var faults = await Task.WhenAll(calls).WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.All(faults, ex => Assert.Contains("Circular binding", Assert.IsType<SuperCli.Exceptions.PluginServiceException>(ex).Reason));
+        await app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ImportedDisposableContractLeavesProviderOwnedByItsContainer(bool bound, bool disposeAsync)
+    {
+        var module = new Module("Lifetime", PluginSource.Replace("s.AddScoped<Probe>();", """
+            s.AddScoped<Probe>();
+            s.AddScoped<Lifetime>();
+            s.ExportScoped<ILifetimeProbe>(p => p.GetRequiredService<Lifetime>());
+            """) + """
+            internal sealed class Lifetime : ILifetimeProbe
+            {
+                public int Read() => 17;
+                public void Dispose() => Observe.Trace("dispose");
+                public ValueTask DisposeAsync() { Observe.Trace("dispose"); return default; }
+            }
+            """);
+        int disposals = 0;
+        module.Observe(e => { if (e == "dispose") disposals++; });
+        var host = new GeneratorFixture([HostSource.Replace("s.ImportService<IBindingProbe>();",
+            "s.ImportService<ILifetimeProbe>();")], assemblyName: "LifetimeHost").Emit();
+        await using var app = Build(host, module);
+        var scope = app.CreateAsyncScope();
+        var probe = scope.ServiceProvider.GetRequiredService<ILifetimeProbe>();
+        if (bound) Assert.Equal(17, probe.Read());
+        if (disposeAsync) await probe.DisposeAsync(); else probe.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => probe.Read());
+        Assert.Equal(0, disposals);
+        Assert.Equal(bound ? 1 : 0, module.Connections);
+        await scope.DisposeAsync();
+        probe.Dispose();
+        await probe.DisposeAsync();
+        Assert.Equal(bound ? 1 : 0, disposals);
+        Assert.Equal(bound ? 1 : 0, module.Connections);
+    }
+
+    [Fact]
+    public async Task WaitsInIndependentPluginAndHostParticipateInTheSameCycle()
+    {
+        var module = new Module("MixedWait", PluginSource.Replace("Observe.Trace(\"bind\");",
+            "Observe.Trace(\"bind\"); p.GetRequiredService<ICallback>().Echo(\"bind\");"), independentRuntime: true);
+        var host = new GeneratorFixture([HostSource.Replace("p => p.GetRequiredService<Callback>()",
+            "p => { Trace(\"bind-host\"); return p.GetRequiredService<Callback>(); }")], assemblyName: "MixedWaitHost").Emit();
+        var app = Build(host, module);
+        var scope = app.CreateAsyncScope();
+        var unkeyed = scope.ServiceProvider.GetRequiredService<IBindingProbe>();
+        var keyed = scope.ServiceProvider.GetRequiredKeyedService<IBindingProbe>("pdf");
+        Assert.Equal(0, keyed.Count);
+        using var resolvers = new Barrier(2);
+        module.Observe(e => { if (e == "bind") Assert.True(resolvers.SignalAndWait(TimeSpan.FromSeconds(10))); });
+        host.GetType("HostSetup")!.GetField("Trace")!.SetValue(null, (Action<string>)(e =>
+        {
+            if (e != "bind-host") return;
+            Assert.True(resolvers.SignalAndWait(TimeSpan.FromSeconds(10)));
+            _ = unkeyed.Count;
+        }));
+        var read = Task.Run(() => Record.Exception(() => unkeyed.Count));
+        var echo = Task.Run(() => Record.Exception(() => keyed.Echo("call")));
+        var faults = await Task.WhenAll(read, echo).WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.All(faults, ex => Assert.Contains("Circular binding", Assert.IsType<SuperCli.Exceptions.PluginServiceException>(ex).Reason));
+        await app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task ResolverUsingGeneratedMemberMatchesRuntimeRegistration()
+    {
+        var module = new Module("Discovery", PluginSource.Replace("Observe.Trace(\"bind\");",
+            "p.GetRequiredService<ICallback>().Echo(PluginCatalog.Id);")
+            .Replace("return p.GetRequiredService<Probe>(); });", "return p.GetRequiredService<Probe>(); }, name: \"generated\", key: \"catalog\");"));
+        var export = Assert.Single(module.Registration().Manifest.Exports, x => x.Name == "generated");
+        Assert.Equal("catalog", export.Key);
+        await using var app = Build(module);
+        await using var scope = app.CreateAsyncScope();
+        Assert.Equal("Discovery", scope.ServiceProvider.GetRequiredKeyedService<IBindingProbe>("catalog").Origin());
     }
 
     [Fact]

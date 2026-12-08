@@ -6,7 +6,7 @@ using static SuperCli.Plugins.Interop.PluginAbi;
 
 namespace SuperCli.Plugins.Interop;
 
-// A host which offers reverse services appends two pointers after the seven v2
+// A host which offers reverse services appends three pointers after the seven v2
 // management slots. A command-only peer continues to use the original prefix.
 internal sealed unsafe class HostCallAdmission : IDisposable
 {
@@ -16,6 +16,7 @@ internal sealed unsafe class HostCallAdmission : IDisposable
         internal Mgmt Base;
         internal delegate* unmanaged[Cdecl]<ulong, ulong, ulong, ulong, Call*, Ticket*, int> Enter;
         internal delegate* unmanaged[Cdecl]<ulong, ulong, int> Leave;
+        internal delegate* unmanaged[Cdecl]<ulong, ulong, Call*, ulong*, int> BeginWait;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -33,7 +34,8 @@ internal sealed unsafe class HostCallAdmission : IDisposable
     private static Management* CreateTable()
     {
         var table = (Management*)RuntimeHelpers.AllocateTypeAssociatedMemory(typeof(HostCallAdmission), sizeof(Management));
-        *table = new Management { Base = *PluginEndpoint.ManagementTable, Enter = &EnterNative, Leave = &LeaveNative };
+        *table = new Management { Base = *PluginEndpoint.ManagementTable, Enter = &EnterNative, Leave = &LeaveNative,
+            BeginWait = &BeginWaitNative };
         table->Base.Header = Header.For<Management>();
         return table;
     }
@@ -49,7 +51,7 @@ internal sealed unsafe class HostCallAdmission : IDisposable
     {
         CheckHeader(host.Table, (uint)sizeof(Management));
         var table = (Management*)host.Table;
-        if (table->Enter == null || table->Leave == null)
+        if (table->Enter == null || table->Leave == null || table->BeginWait == null)
             throw new PluginConfigurationException("Host does not provide reverse service call admission.");
     }
 
@@ -77,6 +79,18 @@ internal sealed unsafe class HostCallAdmission : IDisposable
         }
     }
 
+    internal IDisposable BeginWait(BindingToken[] path)
+    {
+        using var error = new PluginCallSink();
+        using var buffer = new BindingPath.Buffer();
+        var frame = buffer.Frame(error.CreateCall(chain: Chain), path);
+        ulong id = 0;
+        int status = ((Management*)host.Table)->BeginWait(host.Connection, ticket.Id, &frame.Context, &id);
+        error.ThrowIfFailed(status);
+        if (id == 0) throw new PluginConfigurationException("Missing host binding wait ticket.");
+        return new HostCallAdmission(host) { ticket = new Ticket { Id = id } };
+    }
+
     public void Dispose()
     {
         ulong id = ticket.Id;
@@ -98,6 +112,24 @@ internal sealed unsafe class HostCallAdmission : IDisposable
             return Success;
         }
         catch (Exception ex) { return Fail(error, ex, endpoint?.PluginId ?? "", "", "EnterCall"); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int BeginWaitNative(ulong connection, ulong ticket, Call* call, ulong* output)
+    {
+        ServiceEndpoint? endpoint = null;
+        try
+        {
+            if (output == null) throw new PluginConfigurationException("Missing host binding wait output.");
+            *output = 0;
+            ValidateCall(call);
+            if (BindingPath.Read(call) is not { Length: >= 2 } path)
+                throw new PluginConfigurationException("Missing host binding wait ancestry or target.");
+            endpoint = (ServiceEndpoint)PluginEndpoint.Find(connection);
+            *output = endpoint.Admissions.BeginWait(ticket, call->Chain, path);
+            return Success;
+        }
+        catch (Exception ex) { return Fail(call, ex, endpoint?.PluginId ?? "", "", "BeginWait"); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -128,7 +160,10 @@ internal sealed class HostAdmissionRegistry
             resources.Endpoint = lease;
             var scope = (PluginServiceScope)lease.ScopeValue;
             var owner = (PluginServiceScope)lease.Value;
-            resources.Application = scope.Directory.Application!.EnterUse(inherited != 0 && scope.ContainsChain(inherited));
+            var app = scope.Directory.Application!;
+            resources.Application = app.EnterUse(inherited != 0 && scope.ContainsChain(inherited));
+            resources.Graph = app.BindingWaits;
+            resources.Chain = call.Chain;
             resources.Scope = scope.Enter(call.Chain);
             if (owner != scope) resources.Owner = owner.Enter(call.Chain);
             var ticket = new HostCallAdmission.Ticket { Id = PluginIds.Next(), Chain = call.Chain };
@@ -145,11 +180,23 @@ internal sealed class HostAdmissionRegistry
         return true;
     }
 
+    internal ulong BeginWait(ulong ticket, ulong chain, BindingToken[] path)
+    {
+        if (!active.TryGetValue(ticket, out var caller) || caller.Chain != chain || caller.Graph == null)
+            throw new ObjectDisposedException("Host service call admission");
+        var id = PluginIds.Next();
+        active[id] = new Resources { Wait = caller.Graph.Enter(path) };
+        return id;
+    }
+
     private sealed class Resources : IDisposable
     {
-        internal IDisposable? Application, Scope, Owner, Endpoint;
+        internal IDisposable? Application, Scope, Owner, Endpoint, Wait;
+        internal BindingWaitGraph? Graph;
+        internal ulong Chain;
         public void Dispose()
         {
+            Wait?.Dispose();
             Endpoint?.Dispose();
             Owner?.Dispose();
             Scope?.Dispose();

@@ -43,6 +43,7 @@ public sealed class PluginServiceBinding
         try
         {
             ServiceChannel? link = null;
+            HostCallAdmission? admission = null;
             ulong? issued = null;
             if (owner.Directory.Application is { } app) call.Lifetime = app.EnterUse(nested);
             else
@@ -51,7 +52,7 @@ public sealed class PluginServiceBinding
                 owner.CheckOpen(inherited);
                 if (invocation != owner) invocation.CheckOpen(inherited);
                 link = channel();
-                var admission = HostCallAdmission.Acquire(link.Peer, owner.PeerScope, invocation.PeerScope,
+                admission = HostCallAdmission.Acquire(link.Peer, owner.PeerScope, invocation.PeerScope,
                     inherited, call.Sink);
                 call.Lifetime = admission;
                 issued = admission.Chain;
@@ -68,7 +69,7 @@ public sealed class PluginServiceBinding
             call.Context = call.Sink.CreateCall(pair.Local, chain);
             call.EndpointLease = link.Local.EnterScope(call.Context);
             call.Context.Scope = pair.Remote;
-            var bound = GetBinding(link, call.Context);
+            var bound = GetBinding(link, call.Context, admission);
             call.SetBinding(bound, import.Slots);
             call.Channel = link;
             return call;
@@ -76,19 +77,29 @@ public sealed class PluginServiceBinding
         catch { call.Dispose(); throw; }
     }
 
-    private unsafe Binding GetBinding(ServiceChannel link, Call context)
+    private unsafe Binding GetBinding(ServiceChannel link, Call context, HostCallAdmission? admission)
     {
         TaskCompletionSource<Binding> attempt;
         bool bind;
+        BindingToken[]? waitPath = null;
         lock (gate)
         {
             bind = pending == null;
             if (bind) bindingToken = BindingToken.Create();
             attempt = pending ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!bind && !attempt.Task.IsCompleted && BindingPath.Contains(bindingToken))
-                throw new PluginConfigurationException($"Circular binding for '{offer.ContractId}' export '{offer.ExportId}'.");
+            if (!bind && !attempt.Task.IsCompleted && BindingPath.IsActive)
+            {
+                if (BindingPath.Contains(bindingToken))
+                    throw new PluginConfigurationException($"Circular binding for '{offer.ContractId}' export '{offer.ExportId}'.");
+                waitPath = BindingPath.ToWaitPath(bindingToken);
+            }
         }
-        if (!bind) return attempt.Task.GetAwaiter().GetResult();
+        if (!bind)
+        {
+            using var wait = waitPath == null ? null : admission != null
+                ? admission.BeginWait(waitPath) : owner.Directory.Application!.BindingWaits.Enter(waitPath);
+            return attempt.Task.GetAwaiter().GetResult();
+        }
         try
         {
             using var path = BindingPath.Push(bindingToken);

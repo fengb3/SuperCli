@@ -122,12 +122,20 @@ internal static class ServiceRegistrationScanner
             !IsPublicNonGeneric(contract))
             return Error(Diagnostic.Create(InvalidContract, location, method.Name, contractType.ToDisplayString()));
 
-        if (bound is not (IInvocationOperation or IDynamicInvocationOperation)) return null;
+        // An export resolver can reference generated members that Roslyn cannot bind yet.
+        // Recover only an unambiguous framework candidate with an explicit lambda resolver.
+        if (bound is not (IInvocationOperation or IDynamicInvocationOperation) &&
+            (bound is not IInvalidOperation || candidates.Length != 1 ||
+             FindSyntaxArgument(call, method, "resolve")?.Expression is not AnonymousFunctionExpressionSyntax))
+            return null;
 
         var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
         var lifetime = GetLifetime(method.Name);
-        var key = lifetime.HasValue ? ReadExportArgument(FindArgument(bound, method, "key"), "key", diagnostics) : null;
-        var name = lifetime.HasValue ? ReadExportArgument(FindArgument(bound, method, "name"), "name", diagnostics) : null;
+        IOperation? Argument(string parameter) => bound is IInvalidOperation
+            ? FindSyntaxArgument(call, method, parameter) is { } argument ? model.GetOperation(argument.Expression, token) : null
+            : FindArgument(bound!, method, parameter);
+        var key = lifetime.HasValue ? ReadExportArgument(Argument("key"), "key", diagnostics) : null;
+        var name = lifetime.HasValue ? ReadExportArgument(Argument("name"), "name", diagnostics) : null;
         var registration = diagnostics.Count == 0
             ? new ServiceRegistrationModel(contract, GetContractIdentity(contract), key, name, lifetime, location)
             : null;
@@ -186,6 +194,17 @@ internal static class ServiceRegistrationScanner
             }
         }
 
+        return null;
+    }
+
+    private static ArgumentSyntax? FindSyntaxArgument(InvocationExpressionSyntax call, IMethodSymbol method, string parameter)
+    {
+        var args = call.ArgumentList.Arguments;
+        for (int i = 0; i < args.Count; i++)
+        {
+            var name = args[i].NameColon?.Name.Identifier.ValueText ?? method.Parameters.ElementAtOrDefault(i)?.Name;
+            if (name == parameter) return args[i];
+        }
         return null;
     }
 
