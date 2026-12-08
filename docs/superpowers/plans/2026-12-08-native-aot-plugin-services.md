@@ -51,10 +51,10 @@
 
 **接口**　在 `SuperCli` 命名空间提供返回 `IServiceCollection` 的扩展方法 `ImportService<T>(this IServiceCollection services)` 和 `ExportSingleton<T>(this IServiceCollection services, Func<IServiceProvider,T> resolve, string? key = null, string? name = null)`。另两个导出方法 `ExportScoped<T>`、`ExportTransient<T>` 同签名。四者均使用 `where T : class`。导入一次即接收该契约已声明的有键和无键导出。
 
-- [ ] 写 `ServiceRegistrationTests`。在无命令项目普通辅助方法中注册。限定名调用、扩展语法与命名参数产生相同模型，同名第三方方法产生零项。断言 `Assert.Equal(2, exports.Count(e => e.Key == "pdf"))`，两项名称为 `a`、`b`。对开放类型参数、非恒定键、同组重复标识逐一断言下表诊断 ID 及源码位置。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~ServiceRegistrationTests`，确认测试在声明收集处失败。
-- [ ] 用 Roslyn 的方法符号及实参绑定收集调用，扫描与命令特性独立。生成期保留提供方内的 `(contractId,key,name)` 和 lifetime。键缺省为 null。给定键或名称须为非空字符串常量。同一契约和键只导出一项时允许省略名称，多项时每项都须显式命名且唯一。相同导入可合并。运行时将声明及原始委托附在当前服务集合上，后续 Build/连接能逐项对照。导出声明自身不向 DI 再注册一个业务对象。
-- [ ] 复跑上述命令，通过后提交 `feat: collect typed service registrations`。
+- [x] 写 `ServiceRegistrationTests`。在无命令项目普通辅助方法中注册。限定名调用、扩展语法与命名参数产生相同模型，同名第三方方法产生零项。断言 `Assert.Equal(2, exports.Count(e => e.Key == "pdf"))`，两项名称为 `a`、`b`。对开放类型参数、非恒定键、同组重复标识逐一断言下表诊断 ID 及源码位置。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~ServiceRegistrationTests`，确认测试在声明收集处失败。
+- [x] 用 Roslyn 的方法符号及实参绑定收集调用，扫描与命令特性独立。生成期保留提供方内的 `(contractId,key,name)` 和 lifetime。键缺省为 null。给定键或名称须为非空字符串常量。同一契约和键只导出一项时允许省略名称，多项时每项都须显式命名且唯一。相同导入可合并。运行时将声明及原始委托附在当前服务集合上，后续 Build/连接能逐项对照。导出声明自身不向 DI 再注册一个业务对象。
+- [x] 复跑上述命令，通过后提交 `feat: collect typed service registrations`。
 
 | 生成诊断（Error，英文） | 触发点 |
 | --- | --- |
@@ -70,11 +70,11 @@
 
 **接口**　`ServiceContractModel.Create(INamedTypeSymbol contract, SourceProductionContext context)` 产出契约 ID、32 字节指纹、排序后的槽位和 DTO 形状。失败时报告诊断并跳过该契约。编解码器按具体闭合类型生成 `Write(Utf8JsonWriter writer, T value)` 和 `T Read(ref Utf8JsonReader reader)`，供任务 5、6 的两端使用。
 
-- [ ] 写 `ServiceContractTests`，用 `GeneratorFixture` 分别编译同简单名、不同程序集版本的契约。断言 `Assert.Equal(original.Hash, reordered.Hash)`，`Assert.NotEqual(original.Hash, nestedDtoChanged.Hash)`。改变公钥标记、重载、访问器或 Task/ValueTask 各产生不同身份或指纹。菱形继承的同一声明仅占一槽，两个基接口中独立声明的同签名成员分别可调用。固定一个人工核对的槽位顺序、规范字节串与 SHA-256 金样本，独立编译双方都须匹配。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~ServiceContractTests`，确认缺少契约模型或往返断言失败。
-- [ ] 固定身份为程序集简单名、公钥标记（小写 hex，无则空）、接口完整元数据名（嵌套用 `+`）。规范编码使用按字段顺序的 UTF-8 长度前缀串（每串前置小端 u32 字节数，列表以 u32 项数起始）。槽位按声明接口身份、元数据方法/属性名、种类、参数类型序列、返回类型和异步种类的元组逐字段 ordinal 排序。种类用 `method/get/set`，async 用 `sync/task/taskOf/valueTask/valueTaskOf`。先编码协议主版本与身份，再编码排序后的槽位、末尾 token 标志和涉及的 DTO 形状。DTO 按闭合身份、属性按 ordinal 名排序。类型记录可空值、数组元素、枚举身份及底层类型、嵌套 DTO。参数名、实现类型、程序集构建版本和源码顺序不入指纹。代理用显式接口实现保留同名继承槽。
-- [ ] 按下表生成静态编解码。测试双向 `null`、空字符串、`"中\\0文"`、枚举所有整数宽度、可空数值、DTO 嵌套数组、record 主构造函数、两种区域文化及 int64 边界。反例用递归 DTO、歧义构造、event、索引器、泛型方法、ref/out、委托、Stream、object、返回共享接口触发 204/205。拒绝返回句柄和任意多态对象。
-- [ ] 复跑任务测试，通过后提交 `feat: generate deterministic service contracts and value codecs`。
+- [x] 写 `ServiceContractTests`，用 `GeneratorFixture` 分别编译同简单名、不同程序集版本的契约。断言 `Assert.Equal(original.Hash, reordered.Hash)`，`Assert.NotEqual(original.Hash, nestedDtoChanged.Hash)`。改变公钥标记、重载、访问器或 Task/ValueTask 各产生不同身份或指纹。菱形继承的同一声明仅占一槽，两个基接口中独立声明的同签名成员分别可调用。固定一个人工核对的槽位顺序、规范字节串与 SHA-256 金样本，独立编译双方都须匹配。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~ServiceContractTests`，确认缺少契约模型或往返断言失败。
+- [x] 固定身份为程序集简单名、公钥标记（小写 hex，无则空）、接口完整元数据名（嵌套用 `+`）。规范编码使用按字段顺序的 UTF-8 长度前缀串（每串前置小端 u32 字节数，列表以 u32 项数起始）。槽位按声明接口身份、元数据方法/属性名、种类、参数类型序列、返回类型和异步种类的元组逐字段 ordinal 排序。种类用 `method/get/set`，async 用 `sync/task/taskOf/valueTask/valueTaskOf`。先编码协议主版本与身份，再编码排序后的槽位、末尾 token 标志和涉及的 DTO 形状。DTO 按闭合身份、属性按 ordinal 名排序。类型记录可空值、数组元素、枚举身份及底层类型、嵌套 DTO。参数名、实现类型、程序集构建版本和源码顺序不入指纹。代理用显式接口实现保留同名继承槽。
+- [x] 按下表生成静态编解码。测试双向 `null`、空字符串、`"中\\0文"`、枚举所有整数宽度、可空数值、DTO 嵌套数组、record 主构造函数、两种区域文化及 int64 边界。反例用递归 DTO、歧义构造、event、索引器、泛型方法、ref/out、委托、Stream、object、返回共享接口触发 204/205。拒绝返回句柄和任意多态对象。
+- [x] 复跑任务测试，通过后提交 `feat: generate deterministic service contracts and value codecs`。
 
 | C# 形状 | v2 表示和构造规则 |
 | --- | --- |
@@ -89,10 +89,10 @@
 
 **接口**　`supercli_connect_v2(ConnectIn* input, Endpoint* output, Call* call) -> i32` 是唯一有名字的 SuperCli 原生入口。管理槽和业务槽均为 Cdecl。生成代码在消费项目中编译，因此供它引用的运行时互操作类型使用 public 并标记 EditorBrowsable(Never)。托管异常 `SuperCli.Exceptions.PluginServiceException` 携带 PluginId、ContractId、Member 和原因。
 
-- [ ] 写 `PluginAbiTests.LayoutMatchesV2` 检查下表结构尺寸及字段偏移。用两套独立静态回调接线，记录每个槽进入次数。对错误版本、截短表、缺槽、错误指纹、非法 Slice 和过期实例分别断言业务槽调用次数为 0。测试取得句柄后校验失败会释放一次。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginAbiTests`，预期找不到 v2 表类型。
-- [ ] 按下列布局实现 blittable 结构和验证。先检查结构头、长度、身份与指纹，再读取对应的指针。所有入口捕获异常，错误通过调用方回调复制。错误报告本身失败时使用固定英文 fallback。模块签发的实例 ID 在该模块内唯一，可从实例 ID 找到所属连接。作用域及操作 ID 以连接为界。各注册表验证类型、所有者和存活状态，0 表示缺省/根。回收后避免与仍可到达的旧句柄复用。
-- [ ] 用屏障让 Release/Close 与执行中的回调交错。断言新顶层请求被拒绝、已受理的子调用可完成、最后一个租约退出才回收，重复 Close 安全。业务、反向调用、完成回调和等待都在内部锁外进行。复跑本任务用例后提交 `feat: define and verify plugin ABI v2`。
+- [x] 写 `PluginAbiTests.LayoutMatchesV2` 检查下表结构尺寸及字段偏移。用两套独立静态回调接线，记录每个槽进入次数。对错误版本、截短表、缺槽、错误指纹、非法 Slice 和过期实例分别断言业务槽调用次数为 0。测试取得句柄后校验失败会释放一次。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginAbiTests`，预期找不到 v2 表类型。
+- [x] 按下列布局实现 blittable 结构和验证。先检查结构头、长度、身份与指纹，再读取对应的指针。所有入口捕获异常，错误通过调用方回调复制。错误报告本身失败时使用固定英文 fallback。模块签发的实例 ID 在该模块内唯一，可从实例 ID 找到所属连接。作用域及操作 ID 以连接为界。各注册表验证类型、所有者和存活状态，0 表示缺省/根。回收后避免与仍可到达的旧句柄复用。
+- [x] 用屏障让 Release/Close 与执行中的回调交错。断言新顶层请求被拒绝、已受理的子调用可完成、最后一个租约退出才回收，重复 Close 安全。业务、反向调用、完成回调和等待都在内部锁外进行。复跑本任务用例后提交 `feat: define and verify plugin ABI v2`。
 
 **ABI 字节布局**　同进程、同 RID、小端。整数用下列固定位宽，指针为本 RID 的 `P = sizeof(void*)`。顺序布局 Pack=8，以下偏移和尺寸以必验的 win-x64 表示。所有 Header 都是 `u32 abiVersion@0=2, u32 byteSize@4`。保留字段写 0。管理表和契约表存活到模块进程结束，连接、绑定和调用状态分别计寿命。Native AOT 共享库保留在进程中。[.NET Native AOT 共享库](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/libraries)
 
@@ -128,12 +128,12 @@
 
 **接口**　清单增加 `imports: [{contractId,fingerprint}]` 和 `exports: [{contractId,fingerprint,exportId,key,name,lifetime}]`。lifetime 用 `singleton/scoped/transient`，空键和缺省名称写 null。exportId 为任务 2 长度前缀规则下身份、可空键、可空名的 SHA-256 小写 hex（可空字段先编码有值标志）。提供方 ID 与 exportId 一起定位真实实例。应用会话从同一份 `PluginRegistry.Snapshot()` 创建命令树和服务目录，拥有连接及与命令配对的作用域。
 
-- [ ] 写 `PluginRegistryTests.V1InMixedBatchKeepsPriorSnapshot`，先 Load 成功，再交付有效 v2 和旧 v1 的混合批次，断言原快照一致、错误有绝对路径、两个实测版本及重发布办法。更新独立 PE 测试检查 v2 元数据、纯命令空服务目录、导出表含新入口。篡改服务项或命令应改变编译期 catalogId。将清单与另一个真实库配对在首次使用时失败。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter "FullyQualifiedName~PluginRegistryTests|FullyQualifiedName~PluginPackageTests|FullyQualifiedName~NativePluginExecutorTests"`，预期 v2 清单或新入口断言失败。
-- [ ] 生成 v2 目录，确定性序列化 id、groups、commands、排序后的 imports/exports，按现有先求哈希再写 catalogId 的模式输出。SDK 仍只读 PE 元数据，链接共享验证代码、原子替换清单。Load 先检查版本，再校验 RID、配套库及目录。保留批次原子性。英文迁移信息包含 `Republish the host and plugin with matching SuperCli and SuperCli.PluginSdk packages.`。同一应用遇到不同清单使用同一 providerId 时在 Build 定位两份清单。
-- [ ] 将进程级缓存限制为成功加载的模块/入口地址。每个应用按插件创建自己的连接，插件用 `PluginServices.Configure` 为每条连接构建一个根容器。以实际执行的声明同编译目录逐项比较，条件跳过或多出注册时报出 providerId 与 contractId。绑定失败只撤销对应绑定。连接失败回滚已取得的资源并允许新作用域重试。更新 AbiProbe 中旧的失败缓存假设，保留成功模块复用的检查。
-- [ ] 令生成的应用实现 `IAsyncDisposable`，Build 只扫描/注册。RunAsync 在所选命令执行期持有调用链。Execute 使用配对的作用域，去掉 PluginInvocation 每次另建的第二个作用域。延用 PluginRequest 的命令数据、输出格式、CommandExitException 映射及 Ctrl+C=130。将命令外共享的会话交由应用关闭。保持无插件应用原有命令行为以及公开命令树/AbiProbe 路径可用。
-- [ ] 运行上述过滤测试及 `dotnet test tests/SuperCli.PluginTests --filter "FullyQualifiedName~CommandCatalogGeneratorTests|FullyQualifiedName~PluginInvocationTests|FullyQualifiedName~PluginHostTests|FullyQualifiedName~PluginCommandTreeTests"`。运行 `pwsh -NoProfile -File tests/PluginFixtures/Verify-PublishedPlugins.ps1 -Rid win-x64`，预期纯命令、坏库的延迟失败、退出码、Ctrl+C 和下游示例全部通过。同步更新脚本读取的 `skill/supercli-plugin-sdk/SKILL.md` 旧 ABI 说明。提交 `feat: migrate all plugin commands and manifests to ABI v2`。
+- [x] 写 `PluginRegistryTests.V1InMixedBatchKeepsPriorSnapshot`，先 Load 成功，再交付有效 v2 和旧 v1 的混合批次，断言原快照一致、错误有绝对路径、两个实测版本及重发布办法。更新独立 PE 测试检查 v2 元数据、纯命令空服务目录、导出表含新入口。篡改服务项或命令应改变编译期 catalogId。将清单与另一个真实库配对在首次使用时失败。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter "FullyQualifiedName~PluginRegistryTests|FullyQualifiedName~PluginPackageTests|FullyQualifiedName~NativePluginExecutorTests"`，预期 v2 清单或新入口断言失败。
+- [x] 生成 v2 目录，确定性序列化 id、groups、commands、排序后的 imports/exports，按现有先求哈希再写 catalogId 的模式输出。SDK 仍只读 PE 元数据，链接共享验证代码、原子替换清单。Load 先检查版本，再校验 RID、配套库及目录。保留批次原子性。英文迁移信息包含 `Republish the host and plugin with matching SuperCli and SuperCli.PluginSdk packages.`。同一应用遇到不同清单使用同一 providerId 时在 Build 定位两份清单。
+- [x] 将进程级缓存限制为成功加载的模块/入口地址。每个应用按插件创建自己的连接，插件用 `PluginServices.Configure` 为每条连接构建一个根容器。以实际执行的声明同编译目录逐项比较，条件跳过或多出注册时报出 providerId 与 contractId。绑定失败只撤销对应绑定。连接失败回滚已取得的资源并允许新作用域重试。更新 AbiProbe 中旧的失败缓存假设，保留成功模块复用的检查。
+- [x] 令生成的应用实现 `IAsyncDisposable`，Build 只扫描/注册。RunAsync 在所选命令执行期持有调用链。Execute 使用配对的作用域，去掉 PluginInvocation 每次另建的第二个作用域。延用 PluginRequest 的命令数据、输出格式、CommandExitException 映射及 Ctrl+C=130。将命令外共享的会话交由应用关闭。保持无插件应用原有命令行为以及公开命令树/AbiProbe 路径可用。
+- [x] 运行上述过滤测试及 `dotnet test tests/SuperCli.PluginTests --filter "FullyQualifiedName~CommandCatalogGeneratorTests|FullyQualifiedName~PluginInvocationTests|FullyQualifiedName~PluginHostTests|FullyQualifiedName~PluginCommandTreeTests"`。运行 `pwsh -NoProfile -File tests/PluginFixtures/Verify-PublishedPlugins.ps1 -Rid win-x64`，预期纯命令、坏库的延迟失败、退出码、Ctrl+C 和下游示例全部通过。同步更新脚本读取的 `skill/supercli-plugin-sdk/SKILL.md` 旧 ABI 说明。提交 `feat: migrate all plugin commands and manifests to ABI v2`。
 
 ### 任务 5 · 从真实 DI 容器解析代理、配对作用域并进行同步双向调用
 
@@ -141,13 +141,13 @@
 
 **接口**　生成的 `CliApplication.CreateAsyncScope()` 返回公开的 `SuperCli.Plugins.PluginServiceScope`，提供 `IServiceProvider ServiceProvider` 和 `ValueTask DisposeAsync()`。保留无参 Build，新增 `Build(ServiceProviderOptions options)` 供启用 ValidateScopes 的宿主使用，并将同一校验设置带到插件容器。每个闭合契约生成具体代理类型、生成的描述符工厂及静态非泛型回调。本地运行时通过生成的目录取得它们，在宿主和插件对调角色时复用同一份代码。
 
-- [ ] 写 `PluginServiceBindingTests`，用两个内存端点和真实 ServiceCollection。断言空集合/本地实现/缺少必需服务。单项解析返回最后注册项，集合顺序是 local、A、B。`GetKeyedServices<T>("pdf")` 返回同键两项，各调用各自的 exportId，大小写不同的键单独解析。只导入一个契约时，另一个已导出的契约对消费方不可解析。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginServiceBindingTests`，确认解析代理的断言失败。
-- [ ] 将实际服务集合复制为应用私有快照。先保留本地注册，再按 providerId、导出项名 ordinal 追加匹配该导入的描述符（同名跨键用 exportId 作最终排序）。每个描述符使用其原始 lifecycle 和 key、具体生成的工厂。插件建根容器前同样处理宿主目录。导出委托从其真实根/作用域解析已有实例。Build/连接都核对声明，单例实例及其依赖交回本端容器释放。避免重复 Build 给 builder 累加代理。
-- [ ] 生成具体的同步槽调用和静态 `[UnmanagedCallersOnly]` 回调，使用任务 2 的值编码和任务 3 的绑定布局。用对端计数器证明序列化、绑定和执行业务只发生一次。验证属性 get/set、同名重载、嵌套 DTO 和双向 string 往返。用同 ID、不同指纹的独立契约断言 `Assert.Equal(0, provider.Invocations)`。将业务异常映射为带双方可定位信息的 PluginServiceException，命令外直接抛给调用方。首调同步方法的末尾 token 由调用控制映射到本地 CancellationToken，并在方法返回时回收监听。
-- [ ] 覆盖两种宿主编译方式。包的 build target 为使用生成槽位的消费者启用 `AllowUnsafeBlocks`，直接引用工程的服务 fixture 明确设置。另以 `allowUnsafe: false` 编译纯命令宿主，确保其生成文件无 unsafe 要求。服务声明收集要在无命令分支和已有应用门面快捷路径之前完成。用无命令主程序、普通辅助方法、引用可见旧门面的生成用例证明执行 Build 的应用使用本地契约目录，并保留原有 facade 测试。
-- [ ] 在显式作用域和命令作用域上登记相同的宿主侧跟踪对象。首次调用才为相应连接创建插件作用域。分别记录绑定和调用链的归属。singleton 的绑定属于根，顶层调用无活动链时也归根。scoped/transient 的顶层调用归解析作用域。嵌套及反向调用继承进入时的链。根跟踪的调用若需要对端根服务就用 S=0，遵守 ValidateScopes。并发首调共用一个成功绑定，执行委托期间释放锁。以同一客户端代理复用 transient 的实例，每次解析新开代理。失败时撤销临时资源，独立作用域可重试。
-- [ ] 增加 `TwoAppsSameModule`、`ConcurrentFirstBind`、`ScopedRoundTripReusesPair`、`TransientPerResolution`、`SingletonCannotCaptureScopedWhenValidated`、`ClosingTwiceDisposesInOrder`。对正常/抛错路径记录两端异步与同步 disposable 计数。断言 plugin scope → host scope，plugin root → host root，各一次。关闭开始拒绝新的顶层工作。等待在途链后释放句柄和原容器，关闭后使用代理本地抛 ObjectDisposedException。复跑任务测试及 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginHostTests`，通过后提交 `feat: resolve bidirectional typed services in paired DI scopes`。
+- [x] 写 `PluginServiceBindingTests`，用两个内存端点和真实 ServiceCollection。断言空集合/本地实现/缺少必需服务。单项解析返回最后注册项，集合顺序是 local、A、B。`GetKeyedServices<T>("pdf")` 返回同键两项，各调用各自的 exportId，大小写不同的键单独解析。只导入一个契约时，另一个已导出的契约对消费方不可解析。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginServiceBindingTests`，确认解析代理的断言失败。
+- [x] 将实际服务集合复制为应用私有快照。先保留本地注册，再按 providerId、导出项名 ordinal 追加匹配该导入的描述符（同名跨键用 exportId 作最终排序）。每个描述符使用其原始 lifecycle 和 key、具体生成的工厂。插件建根容器前同样处理宿主目录。导出委托从其真实根/作用域解析已有实例。Build/连接都核对声明，单例实例及其依赖交回本端容器释放。避免重复 Build 给 builder 累加代理。
+- [x] 生成具体的同步槽调用和静态 `[UnmanagedCallersOnly]` 回调，使用任务 2 的值编码和任务 3 的绑定布局。用对端计数器证明序列化、绑定和执行业务只发生一次。验证属性 get/set、同名重载、嵌套 DTO 和双向 string 往返。用同 ID、不同指纹的独立契约断言 `Assert.Equal(0, provider.Invocations)`。将业务异常映射为带双方可定位信息的 PluginServiceException，命令外直接抛给调用方。首调同步方法的末尾 token 由调用控制映射到本地 CancellationToken，并在方法返回时回收监听。
+- [x] 覆盖两种宿主编译方式。包的 build target 为使用生成槽位的消费者启用 `AllowUnsafeBlocks`，直接引用工程的服务 fixture 明确设置。另以 `allowUnsafe: false` 编译纯命令宿主，确保其生成文件无 unsafe 要求。服务声明收集要在无命令分支和已有应用门面快捷路径之前完成。用无命令主程序、普通辅助方法、引用可见旧门面的生成用例证明执行 Build 的应用使用本地契约目录，并保留原有 facade 测试。
+- [x] 在显式作用域和命令作用域上登记相同的宿主侧跟踪对象。首次调用才为相应连接创建插件作用域。分别记录绑定和调用链的归属。singleton 的绑定属于根，顶层调用无活动链时也归根。scoped/transient 的顶层调用归解析作用域。嵌套及反向调用继承进入时的链。根跟踪的调用若需要对端根服务就用 S=0，遵守 ValidateScopes。并发首调共用一个成功绑定，执行委托期间释放锁。以同一客户端代理复用 transient 的实例，每次解析新开代理。失败时撤销临时资源，独立作用域可重试。
+- [x] 增加 `TwoAppsSameModule`、`ConcurrentFirstBind`、`ScopedRoundTripReusesPair`、`TransientPerResolution`、`SingletonCannotCaptureScopedWhenValidated`、`ClosingTwiceDisposesInOrder`。对正常/抛错路径记录两端异步与同步 disposable 计数。断言 plugin scope → host scope，plugin root → host root，各一次。关闭开始拒绝新的顶层工作。等待在途链后释放句柄和原容器，关闭后使用代理本地抛 ObjectDisposedException。复跑任务测试及 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginHostTests`，通过后提交 `feat: resolve bidirectional typed services in paired DI scopes`。
 
 ### 任务 6 · 异步启动、取消与关闭竞态
 
@@ -155,11 +155,11 @@
 
 **接口**　`Task`、`Task<T>`、`ValueTask`、`ValueTask<T>` 分别生成专用 Start 槽。v2 的 Cancel 使用连接及 operation 定位。接收端为有 token 的操作创建独立 CTS。启动的同步拒绝通过 startError 的 sink 报错并返回非零，已接受的启动返回 0，最终状态只交付一次。对同步完成的业务也沿用同一完成路径。
 
-- [ ] 写 `PluginOperationTests`，用屏障/TCS 控制启动、取消、完成、回调退出及清理时机，给等待设置上限。覆盖拒绝启动、内联完成、延迟完成、异常、预取消、取消与正常返回交错、重复取消，以及宿主→插件→宿主嵌套过程中应用关闭。断言 `Assert.Equal(1, completions)`（拒绝时为 0）、`Assert.Equal(0, outstandingHandles)`。确实协作取消时断言 OperationCanceledException，忽略取消返回值时断言业务值。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginOperationTests`，确认首次在 Start/完成路径失败。
-- [ ] 调用方先登记 operation、sink、结果缓冲与链租约，再调用 Start。提供方先复制字符串/DTO/数组、登记本地 CTS，然后接受工作。把 Task 和 ValueTask 的同步/延迟完成汇合到同一状态转换。ValueTask 只消费一次。启动未返回前收到的取消记为 pending，已接受时按需重放，已完成则忽略。用异步运行 continuation 的本地完成源，锁外调用用户代码、取消和 deliver。释放条件为已收到终态，且 start、cancel、deliver 的活跃计数都已归零。不要在自己仍持有租约的回调内阻塞等待该租约。
-- [ ] 用两个显式作用域解析同一单例、启动耗时操作。先释放另一个作用域，断言操作仍可完成。关闭应用须等待它。再让 scoped/transient 异步操作随拥有者关闭排空，关闭期间已受理的链仍可反向回调。验证异步输入在 Start 返回后被调用方覆盖仍能正确读回，旧 operation 的迟到取消不会影响另一个操作。重复运行屏障用例，句柄和释放计数每轮归零。
-- [ ] 复跑任务测试及任务 5 的测试，提交 `feat: propagate asynchronous results and drain active calls`。
+- [x] 写 `PluginOperationTests`，用屏障/TCS 控制启动、取消、完成、回调退出及清理时机，给等待设置上限。覆盖拒绝启动、内联完成、延迟完成、异常、预取消、取消与正常返回交错、重复取消，以及宿主→插件→宿主嵌套过程中应用关闭。断言 `Assert.Equal(1, completions)`（拒绝时为 0）、`Assert.Equal(0, outstandingHandles)`。确实协作取消时断言 OperationCanceledException，忽略取消返回值时断言业务值。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginOperationTests`，确认首次在 Start/完成路径失败。
+- [x] 调用方先登记 operation、sink、结果缓冲与链租约，再调用 Start。提供方先复制字符串/DTO/数组、登记本地 CTS，然后接受工作。把 Task 和 ValueTask 的同步/延迟完成汇合到同一状态转换。ValueTask 只消费一次。启动未返回前收到的取消记为 pending，已接受时按需重放，已完成则忽略。用异步运行 continuation 的本地完成源，锁外调用用户代码、取消和 deliver。释放条件为已收到终态，且 start、cancel、deliver 的活跃计数都已归零。不要在自己仍持有租约的回调内阻塞等待该租约。
+- [x] 用两个显式作用域解析同一单例、启动耗时操作。先释放另一个作用域，断言操作仍可完成。关闭应用须等待它。再让 scoped/transient 异步操作随拥有者关闭排空，关闭期间已受理的链仍可反向回调。验证异步输入在 Start 返回后被调用方覆盖仍能正确读回，旧 operation 的迟到取消不会影响另一个操作。重复运行屏障用例，句柄和释放计数每轮归零。
+- [x] 复跑任务测试及任务 5 的测试，提交 `feat: propagate asynchronous results and drain active calls`。
 
 ### 任务 7 · 插件私有日志类别进入宿主 ILoggerProvider
 
@@ -167,10 +167,10 @@
 
 **接口**　`ExportPluginLogging(this IServiceCollection services)` 与 `ImportHostLogging(this IServiceCollection services)` 均返回 IServiceCollection。将其展开为 SDK 内置日志契约的一对导出/导入，包含在目录及 catalogId 内。绑定时请求附加 category 字段，仅内置日志导出解释它。提供方调用宿主 ILoggerFactory.CreateLogger(category)，返回有 IsEnabled 和 Log 槽的绑定。category 是连接内绑定缓存键的一部分，不是应用服务的 DI key。
 
-- [ ] 在 `PluginLoggingTests` 使用捕获 state 和作用域的宿主 provider。让插件本地的 `ILogger<PrivateExporter>` 用相同类别记录两次，断言 `Assert.Equal(1, categoryBindings)`，模板为 `Exported {Report} at {Count}`，Count 的类型为 Int32。核对原顺序、级别、EventId.Id/Name、异常原类型名/消息/堆栈、嵌套日志作用域及宿主过滤。显式导入而宿主未开放时，首次解析记录器报缺少服务。命令插件未声明日志时绑定计数为 0。
-- [ ] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginLoggingTests`，预期宿主 provider 收不到事件。
-- [ ] 在插件 DI 中提供本地 `ILoggerFactory` 和标准 `Logger<T>`，在本地求 category、运行 formatter、提取模板及异常。用有类型标签的字段数组传递结构化值。null、string 和任务 2 的基础标量保留类型，其他值在插件内格式化为文本。宿主重建有序 state（含一次 `{OriginalFormat}`）、消息 formatter 及保存原异常信息的本地异常表示。调用 ILogger.IsEnabled 使用宿主过滤。连接内同类别只绑定一次。
-- [ ] 以插件本地异步上下文管理 BeginScope，逐条记录捕获快照，宿主写入期间由外到内重建 scope，结束逆序释放。测试并发工作循环的类别可共享、scope 不串线。释放连接清空类别绑定。复跑任务测试，通过后提交 `feat: forward structured plugin logs through host logging`。
+- [x] 在 `PluginLoggingTests` 使用捕获 state 和作用域的宿主 provider。让插件本地的 `ILogger<PrivateExporter>` 用相同类别记录两次，断言 `Assert.Equal(1, categoryBindings)`，模板为 `Exported {Report} at {Count}`，Count 的类型为 Int32。核对原顺序、级别、EventId.Id/Name、异常原类型名/消息/堆栈、嵌套日志作用域及宿主过滤。显式导入而宿主未开放时，首次解析记录器报缺少服务。命令插件未声明日志时绑定计数为 0。
+- [x] 运行 `dotnet test tests/SuperCli.PluginTests --filter FullyQualifiedName~PluginLoggingTests`，预期宿主 provider 收不到事件。
+- [x] 在插件 DI 中提供本地 `ILoggerFactory` 和标准 `Logger<T>`，在本地求 category、运行 formatter、提取模板及异常。用有类型标签的字段数组传递结构化值。null、string 和任务 2 的基础标量保留类型，其他值在插件内格式化为文本。宿主重建有序 state（含一次 `{OriginalFormat}`）、消息 formatter 及保存原异常信息的本地异常表示。调用 ILogger.IsEnabled 使用宿主过滤。连接内同类别只绑定一次。
+- [x] 以插件本地异步上下文管理 BeginScope，逐条记录捕获快照，宿主写入期间由外到内重建 scope，结束逆序释放。测试并发工作循环的类别可共享、scope 不串线。释放连接清空类别绑定。复跑任务测试，通过后提交 `feat: forward structured plugin logs through host logging`。
 
 ### 任务 8 · 用独立发布物验收常驻宿主、命令和下游升级
 
@@ -178,11 +178,11 @@
 
 **接口**　WorkerHost 无 `[Command]`，通过 `ChannelReader<string>` 处理两份工作，整个 fixture 仅使用 Build、CreateAsyncScope 和正常 DI。ExporterA 的 `commands: []`，ExporterB 还包含一个通过构造函数注入宿主服务的命令。应用与插件只各自引用相同的纯契约项目及本端候选包。fixture 以结构化输出或退出码报告下列断言，PowerShell 解析并失败即停。
 
-- [ ] 先把下表断言加入脚本和独立包测试。执行 `pwsh -NoProfile -File tests/PluginFixtures/Verify-PublishedPlugins.ps1 -Rid win-x64`，预期新增 fixture 或新场景缺失时失败。
-- [ ] 扩展现有临时 feed 和 New-Consumer 布局，保持各项目的独立还原/发布目录，为项目引用保留相邻的 ServiceContracts。每轮给两个候选包相同唯一版本，各 pack 一次，立即记录 SHA-256。使用临时 NUGET_PACKAGES 及 NuGet.Config 的 packageSourceMapping，把精确包 ID `SuperCli`、`SuperCli.PluginSdk` 指向本地源，其余依赖允许从配置的依赖源还原。检查各消费者 project.assets.json 的实际版本。包测试使用自己的隔离轮次。
-- [ ] 首先发布并运行 WorkerHost、原有命令宿主的 AOT/托管版本，记录安装前宿主二进制哈希。然后分别独立发布 A、B、纯命令插件。安装只复制插件发布目录中的原生发布物、配套清单及必要原生依赖。托管宿主复用原样插件。每次安装后重启宿主。在同一轮进程中运行需要验证共享状态和顺序的断言。
-- [ ] 将运行用到的 `dotnet --info`、RID、实际 pack/restore/publish 命令、包哈希、安装前后宿主哈希、每次编译和运行的 stdout/stderr/退出码写到现有临时证据目录。给每个 AOT 发布启用下列参数。检查完整链接和 ILC 日志中无裁剪/AOT 警告。应用代码和 fixture 禁用反射 JSON 回退。托管宿主使用 `-p:PublishAot=false --self-contained false`，同样关闭 JSON 反射回退。
-- [ ] 更新英文升级指引及可运行样例。列出升级两个匹配包、同 RID 分别 publish、成对替换库与清单、重启宿主的顺序。示范双向注册、键、纯服务插件、无命令循环和释放。未升级的纯命令插件也要重新发布。运行以下完整命令和已有文档示例，通过后提交 `test: verify independently published typed plugin services`。
+- [x] 先把下表断言加入脚本和独立包测试。执行 `pwsh -NoProfile -File tests/PluginFixtures/Verify-PublishedPlugins.ps1 -Rid win-x64`，预期新增 fixture 或新场景缺失时失败。
+- [x] 扩展现有临时 feed 和 New-Consumer 布局，保持各项目的独立还原/发布目录，为项目引用保留相邻的 ServiceContracts。每轮给两个候选包相同唯一版本，各 pack 一次，立即记录 SHA-256。使用临时 NUGET_PACKAGES 及 NuGet.Config 的 packageSourceMapping，把精确包 ID `SuperCli`、`SuperCli.PluginSdk` 指向本地源，其余依赖允许从配置的依赖源还原。检查各消费者 project.assets.json 的实际版本。包测试使用自己的隔离轮次。
+- [x] 首先发布并运行 WorkerHost、原有命令宿主的 AOT/托管版本，记录安装前宿主二进制哈希。然后分别独立发布 A、B、纯命令插件。安装只复制插件发布目录中的原生发布物、配套清单及必要原生依赖。托管宿主复用原样插件。每次安装后重启宿主。在同一轮进程中运行需要验证共享状态和顺序的断言。
+- [x] 将运行用到的 `dotnet --info`、RID、实际 pack/restore/publish 命令、包哈希、安装前后宿主哈希、每次编译和运行的 stdout/stderr/退出码写到现有临时证据目录。给每个 AOT 发布启用下列参数。检查完整链接和 ILC 日志中无裁剪/AOT 警告。应用代码和 fixture 禁用反射 JSON 回退。托管宿主使用 `-p:PublishAot=false --self-contained false`，同样关闭 JSON 反射回退。
+- [x] 更新英文升级指引及可运行样例。列出升级两个匹配包、同 RID 分别 publish、成对替换库与清单、重启宿主的顺序。示范双向注册、键、纯服务插件、无命令循环和释放。未升级的纯命令插件也要重新发布。运行以下完整命令和已有文档示例，通过后提交 `test: verify independently published typed plugin services`。
 
 | 场景 | 通过条件 |
 | --- | --- |
@@ -206,7 +206,3 @@ pwsh -NoProfile -File tests/PluginFixtures/Verify-PublishedPlugins.ps1 -Rid win-
 ```powershell
 dotnet publish $project -c Release -r $rid -o $outputDir -p:PublishAot=true -p:PublishTrimmed=true -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true -p:ILLinkTreatWarningsAsErrors=true -p:IlcTreatWarningsAsErrors=true -p:JsonSerializerIsReflectionEnabledByDefault=false
 ```
-
-
-
-
