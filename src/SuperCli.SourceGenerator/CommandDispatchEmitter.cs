@@ -268,6 +268,7 @@ public static class CommandDispatchEmitter
                         c.AppendLine($"    Console.WriteLine({leafHelpField});");
                         c.AppendLine("    return 0;");
                         c.AppendLine("}");
+                        c.AppendLine("using var chain = global::SuperCli.Plugins.PluginApplicationSession.EnterLocalCommand(sp);");
                         c.AppendLine("var context = sp.GetRequiredService<CommandExecuteContext>();");
                         c.AppendLine($"context.CommandName = {SymbolDisplay.FormatLiteral(leaf.FullCommandName, true)};");
                         c.AppendLine("context.Arguments = args;");

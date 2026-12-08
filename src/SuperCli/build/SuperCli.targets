@@ -22,6 +22,7 @@
   </ItemGroup>
 
   <PropertyGroup>
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);SuperCli.Generated.Startup</InterceptorsNamespaces>
     <SuperCliInstallSkill Condition="'$(SuperCliInstallSkill)' == ''">true</SuperCliInstallSkill>
     <_SuperCliSkillSrc Condition="'$(_SuperCliSkillSrc)' == ''">$(MSBuildThisFileDirectory)skill\supercli</_SuperCliSkillSrc>
   </PropertyGroup>

@@ -30,6 +30,8 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         root = registrations.BuildServiceProvider();
     }
 
+    public static IDisposable EnterLocalCommand(IServiceProvider services) => new PluginCallChain(services);
+
     public Run EnterRun()
     {
         lock (gate)

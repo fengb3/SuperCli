@@ -14,8 +14,9 @@ public class CliApplicationBuilder
     {
         var providers = Plugins.Snapshot(out var enabled);
         if (!enabled) return null;
-        var catalog = new PluginServiceCatalog("Host", [], []);
-        return new PluginApplicationSession(createHostCatalog(), providers, catalog.Reconcile(Services), Services).Commands;
+        // This command-only bridge predates compiled service catalogs. Its connections offer no host services.
+        var host = new RegisteredServices(new PluginServiceCatalog("Host", [], []), []);
+        return new PluginApplicationSession(createHostCatalog(), providers, host, Services).Commands;
     }
 
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]

@@ -134,7 +134,7 @@ public class ServiceContractTests
                 }
             }
             """;
-        Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+        Assert.True(Run(fixture.WithSource(harness)));
     }
 
     [Fact]
@@ -222,7 +222,7 @@ public class ServiceContractTests
                 }
             }
             """;
-        var compilation = fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness));
+        var compilation = fixture.WithSource(harness);
         var current = CultureInfo.CurrentCulture;
         try
         {
@@ -256,7 +256,7 @@ public class ServiceContractTests
                 }
             }
             """;
-        Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+        Assert.True(Run(fixture.WithSource(harness)));
     }
 
     [Theory]
@@ -310,7 +310,7 @@ public class ServiceContractTests
                 }
             }
             """;
-        Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+        Assert.True(Run(fixture.WithSource(harness)));
     }
 
     [Fact]
@@ -327,7 +327,7 @@ public class ServiceContractTests
                 public static bool Run() => {{codec}}.Encode({{codec}}.Decode("{{json}}"u8)).AsSpan().SequenceEqual("{{json}}"u8);
             }
             """;
-        Assert.True(Run(fixture.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(harness))));
+        Assert.True(Run(fixture.WithSource(harness)));
     }
 
     [Fact]

@@ -267,6 +267,23 @@ public sealed class CommandGenerator : IIncrementalGenerator
             }
         });
 
+        // A direct static call or a friend-visible extension already binds to the referenced
+        // library. Forward just those calls with the startup compilation's service catalog.
+        var libraryBuilds = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Build" }
+                    or MemberBindingExpressionSyntax { Name.Identifier.ValueText: "Build" } or IdentifierNameSyntax { Identifier.ValueText: "Build" } },
+                static (ctx, token) => StartupBuildEmitter.GetLocation((InvocationExpressionSyntax)ctx.Node, ctx.SemanticModel, token))
+            .Where(static location => location != null).Collect();
+
+        context.RegisterSourceOutput(libraryBuilds.Combine(allCommandClasses).Combine(pluginSettings).Combine(serviceRegistrations),
+            static (spc, input) =>
+            {
+                var (((locations, commands), settings), registrations) = input;
+                if (settings.Enabled || !commands.IsDefaultOrEmpty || locations.IsDefaultOrEmpty ||
+                    registrations.Imports.IsDefaultOrEmpty && registrations.Exports.IsDefaultOrEmpty) return;
+                spc.AddSource("StartupBuild.g.cs", SourceText.From(StartupBuildEmitter.Emit(locations), Encoding.UTF8));
+            });
+
         // 为所有命令生成 CliApplication 和 DI 注册
         var visibleApplication = context.CompilationProvider.Select(static (compilation, _) => FindApplicationFacade(compilation));
         context.RegisterSourceOutput(
