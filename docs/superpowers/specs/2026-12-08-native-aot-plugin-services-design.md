@@ -4,7 +4,7 @@
 
 ## 宿主和插件怎么用
 
-宿主与插件引用同一个 C# 接口，各自用自己的 DI 容器管理实现。以 `IReportExporter` 为例，宿主只引用定义这个接口的契约包。宿主发布后，再把实现 `IReportExporter` 的插件放进插件目录，下次启动就能调用它。反过来，插件也可以在构造函数中注入宿主提供的 `ISharedState`。两个插件拿到各自的代理，调用的是同一个宿主实例。
+宿主与插件引用同一个 C# 接口，各自用自己的 DI 容器管理实现。以 `IReportExporter` 为例，宿主只引用定义这个接口的契约包。宿主发布后，再把实现 `IReportExporter` 的插件放进插件目录，下次启动就能调用它。反过来，插件也可以在构造函数中注入宿主提供的 `ISharedState`。两个插件拿到各自的代理，调用的是同一个宿主实例。 宿主命令、常驻服务和其他普通 C# 代码都可以作为调用方。
 
 双方已确定在注册服务时声明导入和导出，使用 `IEnumerable<T>` 或 Keyed DI 选择实现，由 DI 管理实例的生命周期，并为**每个共享接口生成一张专用函数表**。每个方法占一个槽位，属性的 `get` 和 `set` 各占一个。业务方法按值传递参数和结果。
 
@@ -54,6 +54,45 @@ internal sealed class CsvExporter(ISharedState state, ILogger<CsvExporter> log)
 
 开发者也可以约定服务键。例如，插件以 `key: "pdf"` 导出实现，宿主用 `[FromKeyedServices("pdf")]` 注入，或用 `GetKeyedServices<IReportExporter>("pdf")` 取得同键的全部实现。插件 ID 用于识别来源和报错，服务键由开发者决定。只提供服务的插件可以在清单里保留空的 `commands` 数组。
 
+## 常驻宿主如何调用插件
+
+宿主可以没有任何 `[Command]`。`builder.LoadPlugin(...)` 登记插件后，`Build()` 就让已导入的接口可供 DI 解析。服务连接由首次接口调用触发，不依赖 `CliApplication.RunAsync(args)`、命令路由或 `CommandExecuteContext`。插件回调宿主服务、写结构化日志也使用这条连接。命令外的业务异常和取消结果直接返回给调用方。
+
+例如，宿主有一个持续读取报表队列的服务。下面的 `builder` 已按上例注册共享状态、日志和 `IReportExporter`，`reports` 是宿主的 `ChannelReader<string>`。宿主只构建一次应用，把 `app` 交给工作循环。若使用 `BackgroundService`，可在 `ExecuteAsync(stoppingToken)` 中调用同一个 `ProcessReportsAsync`。
+
+```csharp
+builder.Services.AddScoped<ReportJob>();
+await using var app = builder.Build();
+await ProcessReportsAsync(app, reports, stoppingToken);
+
+static async Task ProcessReportsAsync(
+    CliApplication app,
+    ChannelReader<string> reports,
+    CancellationToken stoppingToken)
+{
+    await foreach (var report in reports.ReadAllAsync(stoppingToken))
+    {
+        stoppingToken.ThrowIfCancellationRequested();
+        await using var scope = app.CreateAsyncScope();
+        var job = scope.ServiceProvider.GetRequiredService<ReportJob>();
+        job.Export(report);
+    }
+}
+
+internal sealed class ReportJob(IEnumerable<IReportExporter> exporters)
+{
+    public void Export(string report)
+    {
+        foreach (var exporter in exporters)
+            exporter.Export(report);
+    }
+}
+```
+
+`app.CreateAsyncScope()` 是拟议的宿主 API。每份报表有自己的 DI 作用域。`ReportJob` 可以直接注入 `IEnumerable<IReportExporter>`，也可以用 Keyed DI 选择某个实现。只有实际调用某个代理时才加载对应的插件。处理下一份报表时复用已建立的连接和宿主单例，`Scoped` 服务则取得新实例。多个任务并发处理时各自创建作用域。
+
+宿主管理工作循环及停止信号。收到停止请求后停止接收新任务，等待已开始的处理结束，依次释放任务作用域和应用。若业务接口接受 `CancellationToken`，宿主可以把 `stoppingToken` 传给它。示例中的同步 `Export` 会执行到返回。
+
 ## 0.2.1 的源码基线
 
 - **发现插件。** `LoadPlugin` 读取 `*.supercli.json` 清单。宿主执行 `Build()` 时通过 `PluginRegistry.Snapshot()` 固定本次应用看到的插件，帮助和命令路由都使用这份快照。第一次执行对应的插件命令时，`NativePluginExecutor` 才调用 `NativeLibrary.Load`，取得并按库路径缓存 `supercli_execute_v1` 的地址。现有的取消回调 `IsCancelled` 使用一次调用专属的 `GCHandle`，命令返回即释放。[宿主构建入口](../../../src/SuperCli/CliApplicationBuilder.cs) · [NativePluginExecutor](../../../src/SuperCli/Plugins/NativePluginExecutor.cs)
@@ -71,7 +110,7 @@ internal sealed class CsvExporter(ISharedState state, ILogger<CsvExporter> log)
 
 ## 注册和绑定
 
-1. SuperCli 的源生成器（Source Generator）识别 `ImportService<T>`、`ExportSingleton<T>`、`ExportScoped<T>` 和 `ExportTransient<T>` 中具体的 `T`。编译插件时生成清单项，编译宿主时生成本地契约目录。首版支持不带键的注册，也支持用非空字符串常量作键，比较规则为 `StringComparer.Ordinal`。同一提供方为同一接口和同一键导出多项时，用唯一的常量 `name` 区分。SDK 用提供方 ID 和导出项 ID 定位实例。
+1. SuperCli 的源生成器（Source Generator）识别 `ImportService<T>`、`ExportSingleton<T>`、`ExportScoped<T>` 和 `ExportTransient<T>` 中具体的 `T`。编译插件时生成清单项，编译宿主时生成本地契约目录。首版支持不带键的注册，也支持用非空字符串常量作键，比较规则为 `StringComparer.Ordinal`。同一提供方为同一接口和同一键导出多项时，用唯一的常量 `name` 区分。SDK 用提供方 ID 和导出项 ID 定位实例。 即使项目没有 `[Command]`，生成器也要处理这些注册。宿主仍要生成导入接口的代理和契约目录，纯服务插件仍要生成清单和原生入口。
 2. 导出时传入的委托（例如 `sp => sp.GetRequiredService<CsvExporter>()`）从根容器或当前作用域的 `IServiceProvider` 取得真实对象。开发者也可以在这里选择已有的 Keyed DI 注册。对象仍由原容器释放。导出委托只取已有服务，不自行 `new` 需要释放的对象。导出声明的生命周期应当与目标注册一致。
 3. 首版支持无条件执行的注册，也允许将这些调用写在普通辅助方法里。对开放泛型、运行时才确定的键、动态枚举得出的类型，生成器在能够定位的调用处给出编译诊断。运行时还要核对实际注册和发布的契约目录。如果条件分支跳过了清单中声明的某一项，诊断应指出提供方和契约。
 4. 宿主在 `Build()` 时按清单为导入的契约添加代理。每项导出在消费方的 `IServiceCollection` 中对应一个 `ServiceDescriptor`，保留原来的键和 `ServiceLifetime`。插件建立服务连接时，根据宿主的声明构建自己的容器。只有消费方显式导入的契约才对它开放。本地注册在前，外部代理按提供方 ID、导出项名使用 `StringComparer.Ordinal` 排序后追加。这样 `GetRequiredService<T>()` 仍然取得最后一项，`IEnumerable<T>` 的顺序也不会受文件系统枚举顺序影响。[.NET DI 服务注册](https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/service-registration)
@@ -111,14 +150,14 @@ internal sealed class CsvExporter(ISharedState state, ILogger<CsvExporter> log)
 | DI 生命周期 | 在双向调用中的行为 |
 | --- | --- |
 | `ServiceLifetime.Singleton` | 实例属于对应应用的根容器。两个插件从同一宿主取得 `ISharedState`，访问同一个实例。插件自己的单例也可以注入宿主单例或 `ILogger<T>`。 |
-| `ServiceLifetime.Scoped` | 一次宿主命令使用一个逻辑作用域。首次在某个插件中执行命令或使用其作用域服务时，创建对应的插件作用域。反向调用回到同一插件时复用它。作用域结束后释放代理。 |
+| `ServiceLifetime.Scoped` | 在命令内，作用域随本次命令建立。在常驻服务中，由宿主通过 `app.CreateAsyncScope()` 为一项工作建立。首次执行插件命令或使用该插件的作用域服务时，SDK 配对创建插件作用域。嵌套调用和反向调用沿用同一对作用域，结束时释放代理与实例。 |
 | `ServiceLifetime.Transient` | 每次从 DI 取得一个新代理。该代理首次调用时绑定一个真实实例，以后通过同一代理调用，始终访问这个实例。 |
 
 如果单例持有作用域服务，沿用 .NET DI 的作用域校验规则。启用 `ServiceProviderOptions.ValidateScopes` 的项目应得到相应诊断。
 
-实例由谁持有、一次调用由谁等待，分别记录。在命令或嵌套回调内调用单例时，真实实例仍属于应用根容器，本次调用则随当前调用链一起等待。本设计提议为 `CliApplication` 增加 `CreateAsyncScope()`。命令外可以用 `await using var scope = app.CreateAsyncScope()` 建立配对的作用域，再通过 `scope.ServiceProvider` 取得服务。两个显式作用域拿到的是同一个单例代理。没有活动调用链时，通过这个代理发起的调用由应用根容器跟踪，只有应用关闭才等待它结束。对于 `Scoped` 代理，顶层调用由创建代理的作用域跟踪。作用域配对由 SDK 管理，业务方法不返回需要调用方手动释放的远端会话。
+实例由谁持有、一次调用由谁等待，分别记录。在命令或嵌套回调内调用单例时，真实实例仍属于应用根容器，本次调用则随当前调用链一起等待。命令外，从两个显式作用域取得的是同一个单例代理。没有活动调用链时，通过这个代理发起的调用由应用根容器跟踪，只有应用关闭才等待它结束。由任务作用域解析的 `Scoped` 和 `Transient` 代理，其顶层调用随该作用域结束而排空。作用域配对由 SDK 管理，业务方法不返回需要调用方手动释放的远端会话。
 
-关闭作用域时，先停止接收新的顶层调用，等待已接受的调用链及其反向调用结束，再释放绑定和作用域。先释放插件侧，后释放宿主侧。容器拥有的 `IDisposable` 和 `IAsyncDisposable` 实例各释放一次。应用关闭时，先等待活动命令和进行中的工作结束，再关闭插件连接、释放插件根容器，最后释放宿主根容器。重复释放是安全的。已失效的代理在本地报错，单例代理在所属应用关闭后失效。如果建立连接或绑定中途失败，SDK 回收已取得的句柄，其他独立作用域可以重试。
+关闭作用域时，先停止接收新的顶层调用，等待已接受的调用链及其反向调用结束，再释放绑定和作用域。先释放插件侧，后释放宿主侧。容器拥有的 `IDisposable` 和 `IAsyncDisposable` 实例各释放一次。应用开始关闭后，停止接受新的顶层作用域和顶层调用。先等待活动命令、后台任务中已受理的调用及其反向调用结束，再关闭插件连接、释放插件根容器，最后释放宿主根容器。重复释放是安全的。已失效的代理在本地报错，单例代理在所属应用关闭后失效。如果建立连接或绑定中途失败，SDK 回收已取得的句柄，其他独立作用域可以重试。
 
 ## 下游如何升级
 
@@ -140,6 +179,7 @@ internal sealed class CsvExporter(ISharedState state, ILogger<CsvExporter> log)
 | --- | --- |
 | 独立发布、后装插件 | 两个候选 NuGet 包各执行一次 `dotnet pack`，记录 SHA-256，从隔离的本地包源还原。先发布只引用共享契约的宿主，再分别发布同 RID 的插件 A、B，仅复制插件发布物。安装前后宿主二进制文件的哈希一致。 |
 | 双向调用与多实现 | 同一宿主进程中，`IEnumerable<IReportExporter>` 取得 A 和 B。两者回调同一宿主单例，分别得到 1 和 2，宿主直接读回 2。用不同键以及同键的两个实现，验证 Keyed DI 的单项解析、集合和调用目标。只安装宿主时验证空集合、本地注册和缺少必需注册。至少一个插件只提供服务，另一个插件的命令直接注入宿主服务。 |
+| 常驻宿主，全程无命令调用 | 独立发布一个没有 `[Command]` 的 Native AOT 宿主和至少一个 `commands: []` 的服务插件。宿主通过工作队列处理两个任务，全程不调用 `CliApplication.RunAsync`。创建任务作用域及解析代理时原生库仍未加载，首次接口调用才建立连接。验证插件回调宿主后两轮看到同一个宿主单例，同一任务内复用 `Scoped` 实例，跨任务取得新实例，每个任务结束时各释放一次。宿主发出停止信号后，验证已开始的异步操作正确完成或取消，进程能正常退出。 |
 | 第三方插件日志 | 宿主发布后，再单独构建带私有日志类别的插件。测试用 `ILoggerProvider` 应能读到类别、原始模板、整数类型的字段、`EventId`、`LogLevel` 和日志作用域。过滤生效，同类别连续记录两次只绑定一次。 |
 | 生命周期与并发释放 | 验证 `Scoped` 实例只在同一作用域复用，`Transient` 的两次解析各有实例且同一代理保持状态，`Singleton` 跨作用域复用。观察正常完成、异常、取消、并发首次绑定、异步完成和应用关闭后的释放次数与过期代理行为。两个应用加载同一原生文件时状态隔离。命令外由根容器跟踪的单例异步调用，在关闭无关显式作用域后仍可继续。 |
 | 新 ABI 与命令行为 | 用新版 SDK 独立发布纯命令插件，实际验证帮助、执行、退出码和 Ctrl+C。给 `LoadPlugin` 一份旧版本清单，验证它在加载原生库之前指出版本问题和升级办法。再使用有效的新版清单配上损坏的库，验证 `Build()`、根帮助、插件命令帮助、版本查询和执行无关命令都不会加载该库，首次执行该插件的命令才报告错误。 |
