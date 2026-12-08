@@ -294,6 +294,53 @@ public sealed class PluginHostTests : IDisposable
         finally { context.Unload(); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AliasedStartupBuildsUseEachReferencedFacadeAndItsExtension(bool sharedAlias)
+    {
+        const string friend = """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Launcher")]""";
+        var first = new GeneratorFixture([Local, friend], assemblyName: "CommandLibraryA");
+        var second = new GeneratorFixture([Local.Replace("=> x;", "=> x + 100;"), friend], assemblyName: "CommandLibraryB");
+        var startup = new GeneratorFixture(["""
+            extern alias cmdlib;
+            extern alias other;
+            public interface IWorker { void Run(); }
+            public static class Startup
+            {
+                public static async System.Threading.Tasks.Task<int[]> Run()
+                {
+                    string[] args = ["calc", "number", "--x", "7"];
+                    var a = cmdlib::SuperCli.CliApplication.CreateBuilder();
+                    var b = other::SuperCli.CliApplication.CreateBuilder();
+                    Register(a);
+                    Register(b);
+                    await using var first = cmdlib::SuperCli.CliApplication.Build(a);
+                    await using var second = other::SuperCli.CliApplication.Build(b);
+                    await using var third = cmdlib::SuperCli.CliApplicationBuilderExtensions.Build(a);
+                    await using var fourth = other::SuperCli.CliApplicationBuilderExtensions.Build(b);
+                    return [await first.RunAsync(args), await second.RunAsync(args),
+                        await third.RunAsync(args), await fourth.RunAsync(args)];
+                }
+                private static void Register(global::SuperCli.CliApplicationBuilder b) =>
+                    global::SuperCli.ServiceRegistration.ImportService<IWorker>(b.Services);
+            }
+            """], assemblyName: "Launcher", dependencies: [
+                first.Compilation.ToMetadataReference(aliases: sharedAlias ? ["shared", "cmdlib"] : ["cmdlib"]),
+                new GeneratorFixture(["public class Auxiliary;"], assemblyName: "HiddenFacade").Compilation.ToMetadataReference(aliases: ["cmdlib"]),
+                second.Compilation.ToMetadataReference(aliases: sharedAlias ? ["shared", "other"] : ["other"])]);
+        var context = new AssemblyLoadContext("Aliased command libraries", isCollectible: true);
+        try
+        {
+            first.Emit(context);
+            second.Emit(context);
+            var run = startup.Emit(context).GetType("Startup")!.GetMethod("Run")!.CreateDelegate<Func<Task<int[]>>>();
+            var results = await run();
+            Assert.Equal([7, 107, 7, 107], results);
+        }
+        finally { context.Unload(); }
+    }
+
     [Fact]
     public void EmptyStartupCanStillUseAnOlderLibraryFactoryWithoutTheBuildBridge()
     {
