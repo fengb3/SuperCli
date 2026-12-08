@@ -25,6 +25,10 @@ internal static class ServiceRegistrationScanner
         "Service registration '{0}' requires a concrete public non-generic interface. Found '{1}'.",
         "SuperCli", DiagnosticSeverity.Error, true);
 
+    private static readonly DiagnosticDescriptor ReservedLoggingContract = new("SCGEN201", "Invalid service contract",
+        "The SDK reserves '{0}' for plugin logging. Use {1}().",
+        "SuperCli", DiagnosticSeverity.Error, true);
+
     private static readonly DiagnosticDescriptor ReflectedRegistration = new("SCGEN201", "Invalid service contract",
         "Service registration '{0}' must directly specify a concrete public non-generic interface",
         "SuperCli", DiagnosticSeverity.Error, true);
@@ -108,9 +112,12 @@ internal static class ServiceRegistrationScanner
             return null;
 
         var location = call.GetLocation();
-        var contractType = IsLoggingMethod(method.Name)
-            ? registrationType.ContainingAssembly.GetTypeByMetadataName("SuperCli.Plugins.Logging.IPluginLog")!
-            : method.TypeArguments[0];
+        var loggingContract = registrationType.ContainingAssembly.GetTypeByMetadataName("SuperCli.Plugins.Logging.IPluginLog");
+        bool loggingMethod = IsLoggingMethod(method.Name);
+        var contractType = loggingMethod ? loggingContract! : method.TypeArguments[0];
+        if (!loggingMethod && SymbolEqualityComparer.Default.Equals(contractType, loggingContract))
+            return Error(Diagnostic.Create(ReservedLoggingContract, location, contractType.ToDisplayString(),
+                method.Name == ImportMethod ? "ImportHostLogging" : "ExportPluginLogging"));
         if (contractType is not INamedTypeSymbol contract || contract.TypeKind != TypeKind.Interface ||
             !IsPublicNonGeneric(contract))
             return Error(Diagnostic.Create(InvalidContract, location, method.Name, contractType.ToDisplayString()));

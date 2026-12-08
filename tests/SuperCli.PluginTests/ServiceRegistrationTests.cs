@@ -120,6 +120,75 @@ public class ServiceRegistrationTests
         Assert.Equal(1, resolverCalls);
     }
 
+    [Theory]
+    [InlineData("services.ImportService<WireLog>()", "ImportHostLogging")]
+    [InlineData("services.ExportSingleton<WireLog>(_ => null!)", "ExportPluginLogging")]
+    [InlineData("services.ExportScoped<WireLog>(_ => null!, key: \"wire\")", "ExportPluginLogging")]
+    [InlineData("services.ExportTransient<WireLog>(_ => null!, name: \"other\")", "ExportPluginLogging")]
+    public void BuiltInLogContractDiagnosticIdentifiesTheDedicatedRegistration(string call, string requiredMethod)
+    {
+        var source = $$"""
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            using WireLog = SuperCli.Plugins.Logging.IPluginLog;
+            public static class Setup
+            {
+                public static void Configure(IServiceCollection services) => {{call}};
+            }
+            """;
+        var error = Assert.Single(Errors(source));
+        AssertAt(error, "SCGEN201", call);
+        Assert.Contains(requiredMethod, error.GetMessage());
+    }
+
+    [Fact]
+    public void OrdinaryRuntimeCallsRejectBuiltInLogContractBeforeChangingDeclarations()
+    {
+        var services = new ServiceCollection();
+        var import = Assert.Throws<ArgumentException>(() => services.ImportService<Plugins.Logging.IPluginLog>());
+        Assert.Contains("ImportHostLogging", import.Message);
+        Action[] exports =
+        [
+            () => services.ExportSingleton<Plugins.Logging.IPluginLog>(_ => null!),
+            () => services.ExportScoped<Plugins.Logging.IPluginLog>(_ => null!, key: "wire"),
+            () => services.ExportTransient<Plugins.Logging.IPluginLog>(_ => null!, name: "other")
+        ];
+        foreach (var export in exports)
+            Assert.Contains("ExportPluginLogging", Assert.Throws<ArgumentException>(export).Message);
+        var declarations = ServiceRegistration.GetDeclarations(services);
+        Assert.Empty(declarations.Imports);
+        Assert.Empty(declarations.Exports);
+    }
+
+    [Fact]
+    public void UserLogInterfaceWithTheSameShortNameUsesOrdinaryRegistrations()
+    {
+        const string source = """
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            namespace Domain;
+            public interface IPluginLog { bool Ready(); }
+            public sealed class Local : IPluginLog { public bool Ready() => true; }
+            public static class Setup
+            {
+                public static void Configure(IServiceCollection services)
+                {
+                    services.ImportService<IPluginLog>();
+                    services.ExportSingleton<IPluginLog>(_ => new Local(), key: "ordinary");
+                }
+            }
+            """;
+        var fixture = new GeneratorFixture([source]);
+        var assembly = fixture.Emit();
+        var services = new ServiceCollection();
+        assembly.GetType("Domain.Setup")!.GetMethod("Configure")!.CreateDelegate<Action<IServiceCollection>>()(services);
+        var declarations = ServiceRegistration.GetDeclarations(services);
+        var type = assembly.GetType("Domain.IPluginLog");
+        Assert.Equal(type, Assert.Single(declarations.Imports));
+        var export = Assert.Single(declarations.Exports);
+        Assert.Equal((type, "ordinary"), (export.Contract, export.Key));
+    }
+
     [Fact]
     public void InvalidRuntimeDeclarationsLeaveTheCollectionUntouched()
     {

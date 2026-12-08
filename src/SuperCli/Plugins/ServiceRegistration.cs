@@ -13,14 +13,17 @@ public static class ServiceRegistration
 
     /// <summary>Imports available keyed and unkeyed exports of the contract.</summary>
     public static IServiceCollection ImportService<T>(this IServiceCollection services) where T : class
+        => RegisterImport(services, UserContract<T>(nameof(ImportHostLogging)));
+
+    private static IServiceCollection RegisterImport(IServiceCollection services, Type contract)
     {
         ArgumentNullException.ThrowIfNull(services);
-        ValidateContract(typeof(T));
+        ValidateContract(contract);
 
         var declarations = Registrations.GetOrCreateValue(services);
         lock (declarations)
         {
-            declarations.Imports.Add(typeof(T));
+            declarations.Imports.Add(contract);
         }
 
         return services;
@@ -33,7 +36,7 @@ public static class ServiceRegistration
 
     /// <summary>Resolves plugin loggers through the host logging pipeline.</summary>
     public static IServiceCollection ImportHostLogging(this IServiceCollection services)
-        => services.ImportService<IPluginLog>();
+        => RegisterImport(services, typeof(IPluginLog));
 
     /// <summary>Exports a singleton resolved from the provider's existing services.</summary>
     public static IServiceCollection ExportSingleton<T>(this IServiceCollection services,
@@ -64,7 +67,7 @@ public static class ServiceRegistration
 
     private static IServiceCollection Export<T>(IServiceCollection services, Func<IServiceProvider, T> resolve,
         string? key, string? name, ServiceLifetime lifetime) where T : class
-        => RegisterExport(services, typeof(T), resolve, key, name, lifetime);
+        => RegisterExport(services, UserContract<T>(nameof(ExportPluginLogging)), resolve, key, name, lifetime);
 
     private static IServiceCollection RegisterExport(IServiceCollection services, Type contract,
         Func<IServiceProvider, object> resolve, string? key, string? name, ServiceLifetime lifetime)
@@ -82,6 +85,13 @@ public static class ServiceRegistration
         }
 
         return services;
+    }
+
+    private static Type UserContract<T>(string loggingRegistration)
+    {
+        if (typeof(T) == typeof(IPluginLog))
+            throw new ArgumentException($"The SDK reserves '{typeof(IPluginLog)}' for plugin logging. Use {loggingRegistration}().");
+        return typeof(T);
     }
 
     private static void ValidateContract(Type contract)
