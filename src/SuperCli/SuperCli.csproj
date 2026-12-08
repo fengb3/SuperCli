@@ -19,6 +19,7 @@
 
     <ItemGroup>
       <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
+      <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
       <InternalsVisibleTo Include="SuperCli.PluginTests" />
       <!-- 生成器的编译时依赖，不传递给消费者，但需要打入 analyzers 目录 -->
       <PackageReference Include="Fengb3.EasyCodeBuilder" Version="0.1.8"

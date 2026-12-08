@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using SuperCli.Plugins.Logging;
 using SuperCli.Exceptions;
 using SuperCli.Plugins.Interop;
 
@@ -71,7 +73,10 @@ internal sealed record RegisteredServices(PluginServiceCatalog Catalog, Dictiona
     {
         var export = Catalog.Exports.First(e => e.Metadata.ExportId == request.ExportId);
         var bind = export.Bind ?? throw new PluginConfigurationException($"Rebuild the provider of contract '{request.ContractId}' with typed service support.");
-        return bind(Exports[request.ExportId].Resolve(provider));
+        var value = Exports[request.ExportId].Resolve(provider);
+        if (request.Category != null)
+            value = new PluginLogContract(((ILoggerFactory)value).CreateLogger(request.Category));
+        return bind(value);
     }
 
     internal void AddImports(IServiceCollection services, IEnumerable<PluginAbi.Offer> offers,
@@ -89,6 +94,15 @@ internal sealed record RegisteredServices(PluginServiceCatalog Catalog, Dictiona
                 _ => throw new PluginConfigurationException($"Invalid service lifetime '{offer.Lifetime}'.")
             };
             var create = import.Create ?? throw new PluginConfigurationException($"Rebuild the consumer of contract '{offer.ContractId}' with typed service support.");
+            if (import.Contract == typeof(IPluginLog))
+            {
+                services.AddSingleton<PluginLogCategoryFactory>(sp =>
+                {
+                    var source = binding(sp, import, offer);
+                    return category => (IPluginLog)create(source.ForCategory(category));
+                });
+                continue;
+            }
             object Create(IServiceProvider sp) => create(binding(sp, import, offer));
             services.Add(offer.Key == null ? new ServiceDescriptor(import.Contract, Create, lifetime)
                 : new ServiceDescriptor(import.Contract, offer.Key, (sp, _) => Create(sp), lifetime));

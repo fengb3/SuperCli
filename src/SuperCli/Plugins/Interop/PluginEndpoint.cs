@@ -77,6 +77,7 @@ public abstract unsafe class PluginEndpoint
 
     public virtual object OpenScope(object root, ulong peerScope) => root;
     public virtual void CloseScope(object scope) { }
+    internal virtual bool RequiresCategory(string exportId) => false;
     public virtual Instance Bind(object ownerScope, BindRequest request) => throw new PluginConfigurationException("Unknown plugin export.");
     internal virtual Instance Bind(Lease invocation, object ownerScope, BindRequest request) => Bind(ownerScope, request);
     public virtual void Release(object instance) { }
@@ -416,8 +417,11 @@ public abstract unsafe class PluginEndpoint
             owner = Find(id);
             parsed = JsonSerializer.Deserialize(Bytes(request), WireJson.Default.BindRequest);
             if (parsed == null) throw new PluginConfigurationException("Invalid plugin bind request.");
-            if (!owner.authorized.TryGetValue(parsed.ExportId ?? "", out var allowed) || allowed != parsed)
+            if (!owner.authorized.TryGetValue(parsed.ExportId ?? "", out var allowed) ||
+                allowed.ContractId != parsed.ContractId || allowed.Fingerprint != parsed.Fingerprint)
                 throw new PluginConfigurationException("Plugin export is not authorized or has a mismatched fingerprint.");
+            if (owner.RequiresCategory(allowed.ExportId) != (parsed.Category != null))
+                throw new PluginConfigurationException("Only the built-in logging export requires a binding category.");
             Node parent;
             var path = BindingPath.Read(call);
             lock (owner.gate)

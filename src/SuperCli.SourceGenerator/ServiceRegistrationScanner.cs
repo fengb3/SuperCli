@@ -75,11 +75,13 @@ internal static class ServiceRegistrationScanner
         return name == ConstructGenericMethod || IsRegistrationMethod(name);
     }
 
-    private static bool IsRegistrationMethod(string? name) => name == ImportMethod || GetLifetime(name).HasValue;
+    private static bool IsRegistrationMethod(string? name) => name == ImportMethod || name == "ImportHostLogging" || GetLifetime(name).HasValue;
+
+    private static bool IsLoggingMethod(string name) => name is "ImportHostLogging" or "ExportPluginLogging";
 
     private static ServiceRegistrationLifetime? GetLifetime(string? name) => name switch
     {
-        "ExportSingleton" => ServiceRegistrationLifetime.Singleton,
+        "ExportSingleton" or "ExportPluginLogging" => ServiceRegistrationLifetime.Singleton,
         "ExportScoped" => ServiceRegistrationLifetime.Scoped,
         "ExportTransient" => ServiceRegistrationLifetime.Transient,
         _ => null
@@ -106,7 +108,9 @@ internal static class ServiceRegistrationScanner
             return null;
 
         var location = call.GetLocation();
-        var contractType = method.TypeArguments[0];
+        var contractType = IsLoggingMethod(method.Name)
+            ? registrationType.ContainingAssembly.GetTypeByMetadataName("SuperCli.Plugins.Logging.IPluginLog")!
+            : method.TypeArguments[0];
         if (contractType is not INamedTypeSymbol contract || contract.TypeKind != TypeKind.Interface ||
             !IsPublicNonGeneric(contract))
             return Error(Diagnostic.Create(InvalidContract, location, method.Name, contractType.ToDisplayString()));
@@ -126,7 +130,7 @@ internal static class ServiceRegistrationScanner
     private static bool IsRegistrationMethod(IMethodSymbol method, INamedTypeSymbol registrationType)
     {
         var definition = (method.ReducedFrom ?? method).OriginalDefinition;
-        return method.TypeArguments.Length == 1 && IsRegistrationMethod(definition.Name) &&
+        return method.TypeArguments.Length == (IsLoggingMethod(definition.Name) ? 0 : 1) && IsRegistrationMethod(definition.Name) &&
             SymbolEqualityComparer.Default.Equals(definition.ContainingType, registrationType);
     }
 

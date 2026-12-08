@@ -19,6 +19,8 @@ public static class PluginInvocation
         foreach (var descriptor in services) snapshot.Add(descriptor);
         registered.AddImports(snapshot, offers.Exports, (sp, import, offer) =>
             new(scopes.Find(sp), () => endpoint!.Channel, import, offer, "host"));
+        if (catalog.Imports.Any(i => i.Contract == typeof(Logging.IPluginLog)))
+            Logging.PluginLoggerFactory.AddTo(snapshot);
         var root = snapshot.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = offers.ValidateScopes });
         try
         {

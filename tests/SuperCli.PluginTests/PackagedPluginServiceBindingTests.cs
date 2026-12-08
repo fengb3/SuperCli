@@ -43,22 +43,30 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
         }
         File.WriteAllText(Path.Combine(plugin, "Commands.cs"), """
             using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Logging;
             namespace SuperCli;
             internal static partial class PluginServices
             {
                 static partial void Configure(IServiceCollection services)
                 {
+                    services.ImportHostLogging();
                     services.ImportService<IHost>();
                     services.AddScoped<Probe>();
                     services.ExportScoped<IProbe>(p => p.GetRequiredService<Probe>());
                 }
             }
-            internal sealed class Probe(IHost host) : IProbe
+            internal sealed class PrivateExporter;
+            internal sealed class Probe(IHost host, ILogger<PrivateExporter> log) : IProbe
             {
                 int ILeft.Id() => 11;
                 int IRight.Id() => 12;
                 public int Count { get; set; }
-                public Message Echo(Message message) => new([host.Echo(message.Text[0])]);
+                public Message Echo(Message message)
+                {
+                    log.LogWarning("Exported {Count}", 31);
+                    log.LogWarning("Exported {Count}", 32);
+                    return new([host.Echo(message.Text[0])]);
+                }
                 public string Echo(string text) => host.Echo(text);
                 public int? Echo(int? value) => value;
                 public async Task<int?> NumberAsync(int? value) { await Task.Yield(); return value; }
@@ -77,6 +85,7 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
             """);
         File.WriteAllText(Path.Combine(host, "Program.cs"), """
             using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Logging;
             using SuperCli;
             if (System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault)
                 throw new InvalidOperationException("JSON reflection is enabled in the host.");
@@ -94,13 +103,39 @@ public sealed class PackagedPluginServiceBindingTests(PublishedPluginFixture pac
             if ((await probe.EchoAsync(new Message(["文\0"])))[0] != "文\0!") return 5;
             try { await probe.WaitAsync(Callback.Stop.Token).WaitAsync(TimeSpan.FromSeconds(8)); return 6; }
             catch (OperationCanceledException) when (Callback.Stop.IsCancellationRequested) { }
+            if (Capture.Binds != 1 || !Capture.Values.SequenceEqual(new[] { 31, 32 })) return 7;
             Console.WriteLine("Native service round trip passed");
             return 0;
             static void Configure(IServiceCollection services)
             {
+                services.AddSingleton<ILoggerFactory, Capture>();
+                services.ExportPluginLogging();
                 services.ImportService<IProbe>();
                 services.AddScoped<Callback>();
                 services.ExportScoped<IHost>(p => p.GetRequiredService<Callback>());
+            }
+            public sealed class Capture : ILoggerFactory, ILogger
+            {
+                public static int Binds;
+                public static readonly List<int> Values = [];
+                public ILogger CreateLogger(string category)
+                {
+                    if (category != "SuperCli.PrivateExporter") throw new ArgumentException(category);
+                    Binds++;
+                    return this;
+                }
+                public void AddProvider(ILoggerProvider provider) => throw new NotSupportedException();
+                public void Dispose() { }
+                public bool IsEnabled(LogLevel level) => level == LogLevel.Warning;
+                public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+                public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex, Func<TState, Exception?, string> formatter)
+                {
+                    var fields = (IReadOnlyList<KeyValuePair<string, object?>>)(object)state!;
+                    if (fields.Count != 2 || fields[0].Key != "Count" || fields[0].Value is not int count ||
+                        fields[1].Key != "{OriginalFormat}" || !Equals(fields[1].Value, "Exported {Count}") ||
+                        formatter(state, ex) != $"Exported {count}") throw new InvalidOperationException("Invalid log event.");
+                    Values.Add(count);
+                }
             }
             public sealed class Callback : IHost
             {

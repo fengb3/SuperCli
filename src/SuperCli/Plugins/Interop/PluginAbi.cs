@@ -88,7 +88,11 @@ public static unsafe class PluginAbi
     }
 
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public sealed record BindRequest(string ContractId, string Fingerprint, string ExportId);
+    public sealed record BindRequest(string ContractId, string Fingerprint, string ExportId)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Category { get; init; }
+    }
     [EditorBrowsable(EditorBrowsableState.Never)]
     public sealed record Offer(string ContractId, string Fingerprint, string ExportId, string? Key, string? Name, string Lifetime);
     [EditorBrowsable(EditorBrowsableState.Never)]

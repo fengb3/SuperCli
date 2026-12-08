@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using SuperCli.Plugins.Logging;
 
 namespace SuperCli;
 
@@ -23,6 +25,15 @@ public static class ServiceRegistration
 
         return services;
     }
+
+    /// <summary>Makes the host logger factory available to plugins that import logging.</summary>
+    public static IServiceCollection ExportPluginLogging(this IServiceCollection services)
+        => RegisterExport(services, typeof(IPluginLog), sp => sp.GetRequiredService<ILoggerFactory>(),
+            null, null, ServiceLifetime.Singleton);
+
+    /// <summary>Resolves plugin loggers through the host logging pipeline.</summary>
+    public static IServiceCollection ImportHostLogging(this IServiceCollection services)
+        => services.ImportService<IPluginLog>();
 
     /// <summary>Exports a singleton resolved from the provider's existing services.</summary>
     public static IServiceCollection ExportSingleton<T>(this IServiceCollection services,
@@ -53,17 +64,21 @@ public static class ServiceRegistration
 
     private static IServiceCollection Export<T>(IServiceCollection services, Func<IServiceProvider, T> resolve,
         string? key, string? name, ServiceLifetime lifetime) where T : class
+        => RegisterExport(services, typeof(T), resolve, key, name, lifetime);
+
+    private static IServiceCollection RegisterExport(IServiceCollection services, Type contract,
+        Func<IServiceProvider, object> resolve, string? key, string? name, ServiceLifetime lifetime)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(resolve);
-        ValidateContract(typeof(T));
+        ValidateContract(contract);
         if (key is { Length: 0 }) throw new ArgumentException("A service export key must be non-empty.", nameof(key));
         if (name is { Length: 0 }) throw new ArgumentException("A service export name must be non-empty.", nameof(name));
 
         var declarations = Registrations.GetOrCreateValue(services);
         lock (declarations)
         {
-            declarations.Exports.Add(new ServiceExportDeclaration(typeof(T), key, name, lifetime, resolve));
+            declarations.Exports.Add(new ServiceExportDeclaration(contract, key, name, lifetime, resolve));
         }
 
         return services;

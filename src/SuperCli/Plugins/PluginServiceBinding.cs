@@ -27,6 +27,10 @@ public sealed class PluginServiceBinding
         this.peerName = peerName;
     }
 
+    private string? Category { get; init; }
+    internal PluginServiceBinding ForCategory(string category) =>
+        new(owner, channel, import, offer, peerName) { Category = category };
+
     public PluginServiceCall Enter(CancellationToken token = default) => Enter(token, retainChain: false);
 
     internal PluginServiceCall Enter(CancellationToken token, bool retainChain)
@@ -89,8 +93,8 @@ public sealed class PluginServiceBinding
         {
             using var path = BindingPath.Push(bindingToken);
             var pair = owner.Pair(link);
-            var result = BindRemote(link.Peer, pair.Remote, new(import.Metadata.ContractId, import.Metadata.Fingerprint, offer.ExportId),
-                import.Slots, &context);
+            var request = new BindRequest(import.Metadata.ContractId, import.Metadata.Fingerprint, offer.ExportId) { Category = Category };
+            var result = BindRemote(link.Peer, pair.Remote, request, import.Slots, &context);
             attempt.SetResult(result);
             return result;
         }
@@ -207,6 +211,9 @@ public sealed class PluginSlotCancellation : IDisposable
 internal class ServiceEndpoint(RegisteredServices services, PluginServiceScope root, IEnumerable<BindRequest> authorized)
     : PluginEndpoint(services.Catalog.ProviderId, root, authorized)
 {
+    internal override bool RequiresCategory(string exportId) =>
+        services.Exports[exportId].Contract == typeof(Logging.IPluginLog);
+
     internal HostAdmissionRegistry Admissions { get; } = new();
     internal override Instance Bind(Lease invocation, object ownerScope, BindRequest request)
     {
