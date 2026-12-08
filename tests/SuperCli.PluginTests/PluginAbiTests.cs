@@ -70,6 +70,15 @@ public sealed unsafe class PluginAbiTests
         }
         ServiceCallFrame* pointer = &frame;
         Assert.Throws<PluginConfigurationException>(() => BindingPath.Read(&pointer->Context));
+        var provider = new Provider();
+        var peer = provider.Publish();
+        byte data = 7;
+        var request = new Slice { Count = 1, Data = &data };
+        int exit = 0;
+        Assert.Equal(ProtocolError, peer.Table->Execute(peer.Connection, 0, &request, &frame.Context, &exit));
+        Assert.Equal(0, provider.Executes);
+        var close = sink.CreateCall();
+        Assert.Equal(Success, peer.Table->Close(peer.Connection, &close));
     }
 
     private static void Layout<T>(int size, params (string Name, int Offset)[] fields) where T : unmanaged

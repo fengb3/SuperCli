@@ -476,8 +476,14 @@ public abstract unsafe class PluginEndpoint
             if (exitCode == null || scope != call->Scope) throw new PluginConfigurationException("Invalid plugin Execute arguments.");
             owner = Find(id);
             var bytes = Bytes(request);
+            var path = BindingPath.Read(call);
             lock (owner.gate) lease = owner.Enter(*call, owner.Scope(scope));
-            *exitCode = owner.Execute(lease, bytes, *call);
+            lease.Bindings = path;
+            // Execute receives a by-value Call prefix. The lease owns the copied extension.
+            var context = *call;
+            context.Header = Header.For<Call>();
+            context.Flags &= ~BindingPath.Present;
+            *exitCode = owner.Execute(lease, bytes, context);
             return Success;
         }
         catch (Exception ex) { return Fail(call, ex, owner?.PluginId ?? "", "", "Execute"); }

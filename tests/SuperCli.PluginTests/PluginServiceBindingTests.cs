@@ -266,6 +266,91 @@ public sealed class PluginServiceBindingTests
     }
 
     [Fact]
+    public async Task HostExportResolverCanRunAMixedCommandThatDetectsItsBindingCycle()
+    {
+        const string command = """
+
+            [global::SuperCli.Attributes.Command("mixed")]
+            public sealed class Mixed(ICallback callback)
+            {
+                [global::SuperCli.Attributes.Command("run")]
+                public int Run()
+                {
+                    try { callback.Echo("inside"); }
+                    catch (global::SuperCli.Exceptions.PluginConfigurationException ex)
+                        when (ex.Message.Contains("Circular binding")) { return 29; }
+                    return 31;
+                }
+            }
+            """;
+        const string hostSource = """
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            using SuperCli.Plugins;
+            using SuperCli.PluginTests;
+            public static class HostSetup
+            {
+                public static Action OnBind;
+                public static Task<int> Run(PluginApplicationSession session, string[] args) =>
+                    new CliApplication(session).RunAsync(args);
+                public static void Configure(IServiceCollection services)
+                {
+                    services.AddScoped<CommandExecuteContext>();
+                    services.ImportService<IBindingProbe>();
+                    services.AddSingleton<Callback>();
+                    services.ExportSingleton<ICallback>(sp => { OnBind(); return sp.GetRequiredService<Callback>(); });
+                }
+            }
+            public sealed class Callback : ICallback
+            {
+                public string Echo(string value) => value + "/host";
+                public int Inspect(CountedValue value) => value.Number;
+            }
+            """;
+        var module = new Module("MixedCycle", PluginSource + command, commands: [new(["mixed", "run"], "", "", [])],
+            independentRuntime: true);
+        var host = new GeneratorFixture([hostSource], assemblyName: "MixedHost").Emit();
+        var setup = host.GetType("HostSetup")!;
+        var run = setup.GetMethod("Run")!.CreateDelegate<Func<PluginApplicationSession, string[], Task<int>>>();
+        await using var app = Build(host, module);
+        await using var scope = app.CreateAsyncScope();
+        Task<int>? nested = null;
+        setup.GetField("OnBind")!.SetValue(null, (Action)(() =>
+        {
+            nested = run(app, ["mixed", "run"]);
+            nested.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+        }));
+        try
+        {
+            var proxy = scope.ServiceProvider.GetRequiredService<IBindingProbe>();
+            Assert.Equal("outer/host", proxy.Echo("outer"));
+            Assert.Equal(29, await nested!);
+        }
+        finally { if (nested != null) await nested.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    private sealed class CommandFrameProbe() : PluginEndpoint("ordinary", new object(), [])
+    {
+        public override int Execute(Lease lease, ReadOnlySpan<byte> request, Call call) =>
+            call.Flags == 0 && lease.Bindings == null ? (int)call.Header.ByteSize : -1;
+    }
+
+    [Fact]
+    public async Task CommandOnlyPeerReceivesBaseCallInsideAResolver()
+    {
+        var registration = new PluginRegistration("ordinary.json", "ordinary.dll", new(2, 2, "ordinary", "win-x64",
+            "ordinary.dll", new string('a', 64), [], [new(["run"], "", "", [])], [], []));
+        await using var session = new PluginApplicationSession(new HostCommandCatalog("", "", [], [], []), [registration],
+            new(new PluginServiceCatalog("host", [], []), []), new ServiceCollection(),
+            connect: (_, _, _) => new CommandFrameProbe().Publish());
+        using var resolver = BindingPath.Push(BindingToken.Create());
+        var commands = session.Commands!;
+        Assert.Equal(64, commands.ExecutePlugin(commands.Route(["run"]), ["run"], "json", default));
+    }
+
+    [Fact]
     public async Task HostManagementCallCanOpenAnotherScopeDuringDetachedPluginWork()
     {
         var module = new Module("Management", independentRuntime:true);

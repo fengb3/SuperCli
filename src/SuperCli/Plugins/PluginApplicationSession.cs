@@ -103,9 +103,11 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         internal ServiceChannel Channel { get; }
         private readonly ScopeDirectory scopes;
         private readonly Endpoint host;
+        private readonly bool hasServiceContracts;
 
         internal Connection(PluginApplicationSession session, PluginRegistration plugin)
         {
+            hasServiceContracts = plugin.Manifest.Imports.Length != 0 || plugin.Manifest.Exports.Length != 0;
             var offers = session.HostServices.Offers(plugin.Manifest.Imports.Select(i => i.ContractId));
             scopes = session.scopes;
             var local = new ServiceEndpoint(session.HostServices, scopes.Root, offers.Select(o => new BindRequest(o.ContractId, o.Fingerprint, o.ExportId)));
@@ -123,12 +125,14 @@ public sealed class PluginApplicationSession : IAsyncDisposable
             var call = sink.CreateCall(pair.Local, chain.Id);
             using var admission = Channel.Local.EnterScope(call);
             call.Scope = pair.Remote;
+            using var path = hasServiceContracts && BindingPath.IsActive ? new BindingPath.Buffer() : null;
+            var frame = path?.Frame(call) ?? new ServiceCallFrame { Context = call };
             var peer = Channel.Peer;
             fixed (byte* data = request)
             {
                 var bytes = new Slice { Data = data, Count = request.Length };
                 int exit = 0;
-                sink.ThrowIfFailed(peer.Table->Execute(peer.Connection, pair.Remote, &bytes, &call, &exit));
+                sink.ThrowIfFailed(peer.Table->Execute(peer.Connection, pair.Remote, &bytes, &frame.Context, &exit));
                 return exit;
             }
         }
