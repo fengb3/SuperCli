@@ -200,11 +200,17 @@ internal static class ServiceRegistrationScanner
                 continue;
             }
 
+            if (operation is IConditionalAccessInstanceOperation instance)
+            {
+                operation = FindConditionalReceiver(instance);
+                continue;
+            }
+
             if (operation is not ILocalReferenceOperation reference ||
                 reference.Local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(token)
                     is not VariableDeclaratorSyntax { Initializer: { } initializer } ||
                 initializer.SpanStart >= reference.Syntax.SpanStart ||
-                !IsUnchangedLocal(reference.Local, initializer, model) ||
+                !IsUnchangedLocalAtUse(reference, initializer, model) ||
                 model.GetOperation(initializer, token) is not IVariableInitializerOperation boundInitializer)
                 return operation;
 
@@ -212,16 +218,43 @@ internal static class ServiceRegistrationScanner
         }
     }
 
-    private static bool IsUnchangedLocal(ILocalSymbol local, EqualsValueClauseSyntax initializer, SemanticModel model)
+    private static IOperation? FindConditionalReceiver(IConditionalAccessInstanceOperation instance)
+    {
+        for (var parent = instance.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is IConditionalAccessOperation access)
+                return access.Operation;
+        }
+
+        return null;
+    }
+
+    private static bool IsUnchangedLocalAtUse(ILocalReferenceOperation reference,
+        EqualsValueClauseSyntax initializer, SemanticModel model)
     {
         var declaration = initializer.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>();
-        if (declaration?.Parent is not BlockSyntax block) return false;
+        if (declaration is not { Parent: BlockSyntax block, Declaration.Variables.Count: 1 }) return false;
 
         var next = block.Statements.IndexOf(declaration) + 1;
         if (next == block.Statements.Count) return true;
 
-        var flow = model.AnalyzeDataFlow(block.Statements[next], block.Statements.Last());
-        return flow is { Succeeded: true } && !flow.WrittenInside.Contains(local, SymbolEqualityComparer.Default);
+        var first = block.Statements[next];
+        var flow = model.AnalyzeDataFlow(first, block.Statements.Last());
+        if (flow is not { Succeeded: true }) return false;
+        if (!flow.WrittenInside.Contains(reference.Local, SymbolEqualityComparer.Default)) return true;
+
+        // A capture or jump can make a write in a later statement reach this use.
+        if (flow.Captured.Contains(reference.Local, SymbolEqualityComparer.Default) ||
+            block.DescendantNodes().Any(node => node is GotoStatementSyntax))
+            return false;
+
+        // Keep the enclosing statement intact so a write in a loop remains visible.
+        var use = reference.Syntax.Ancestors().OfType<StatementSyntax>().FirstOrDefault(s => s.Parent == block);
+        if (use is null || use.SpanStart < first.SpanStart) return false;
+
+        var throughUse = model.AnalyzeDataFlow(first, use);
+        return throughUse is { Succeeded: true } &&
+            !throughUse.WrittenInside.Contains(reference.Local, SymbolEqualityComparer.Default);
     }
 
     private static ServiceRegistrationCall Error(Diagnostic diagnostic) => new(null, [diagnostic]);

@@ -185,10 +185,60 @@ public class ServiceRegistrationTests
         Assert.Contains(methodName, diagnostic.GetMessage());
     }
 
-    [Fact]
-    public void IgnoresReflectionThroughALocalReassignedToAnUnrelatedMethod()
+    [Theory]
+    [InlineData("typeof(ServiceRegistration).GetMethod(nameof(ServiceRegistration.ImportService))?.MakeGenericMethod(contract);",
+        ".MakeGenericMethod(contract)")]
+    [InlineData("""
+        var method = typeof(ServiceRegistration).GetMethod(nameof(ServiceRegistration.ImportService))!;
+        method.MakeGenericMethod(contract);
+        method = typeof(Services).GetMethod(nameof(ImportService))!;
+        """, "method.MakeGenericMethod(contract)")]
+    public void ReportsReflectionThroughConditionalAccessOrBeforeAReassignment(string body, string expectedLocation)
     {
-        const string source = """
+        var source = $$"""
+            using System;
+            using SuperCli;
+            public static class Services
+            {
+                public static void ImportService<T>() { }
+
+                public static void Configure(Type contract)
+                {
+                    {{body}}
+                }
+            }
+            """;
+
+        AssertAt(Assert.Single(Errors(source)), "SCGEN201", expectedLocation);
+    }
+
+    [Theory]
+    [InlineData("""
+        method = typeof(Services).GetMethod(nameof(ImportService));
+        method.MakeGenericMethod(contract);
+        """)]
+    [InlineData("""
+        for (var i = 0; i < 2; i++)
+        {
+            method.MakeGenericMethod(contract);
+            method = typeof(Services).GetMethod(nameof(ImportService));
+        }
+        """)]
+    [InlineData("""
+        var i = 0;
+        loop:
+        method.MakeGenericMethod(contract);
+        method = typeof(Services).GetMethod(nameof(ImportService));
+        if (++i < 2) goto loop;
+        """)]
+    [InlineData("""
+        ReplaceMethod();
+        method.MakeGenericMethod(contract);
+        void ReplaceMethod() => method = typeof(Services).GetMethod(nameof(ImportService));
+        """)]
+    public void IgnoresReflectionWhenReassignmentMayReachTheCall(string body)
+    {
+        var source = $$"""
             using System;
             using SuperCli;
             public static class Services
@@ -198,8 +248,7 @@ public class ServiceRegistrationTests
                 public static void Configure(Type contract)
                 {
                     var method = typeof(ServiceRegistration).GetMethod(nameof(ServiceRegistration.ImportService));
-                    method = typeof(Services).GetMethod(nameof(ImportService));
-                    method.MakeGenericMethod(contract);
+                    {{body}}
                 }
             }
             """;
