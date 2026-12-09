@@ -5,6 +5,70 @@ namespace SuperCli.PluginTests;
 [Collection("Plugin console")]
 public sealed class PluginServiceCommandTests
 {
+    private static readonly Lazy<Func<string[], Task<int>>> RunHost = new(() =>
+    {
+        const string host = """
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            using SuperCli.Attributes;
+            public interface IReport { int Read(); }
+            [Command("report")] public sealed class Report(IReport report)
+            {
+                [Command("read")] public int Read() => report.Read();
+            }
+            [Command("local")] public sealed class Local
+            {
+                [Command("fail")] public void Fail() => throw new InvalidOperationException("command failed");
+                [Command("filtered"), CommandFilter<ReportFilter>] public void Filtered() { }
+            }
+            public sealed class ReportFilter(IReport report) : ICommandFilter
+            {
+                public Task HandleAsync(CommandExecuteContext ctx, Func<CommandExecuteContext, Task> next)
+                {
+                    report.Read();
+                    return next(ctx);
+                }
+            }
+            public static class Program
+            {
+                public static async Task<int> Run(string[] args)
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    builder.Services.ImportService<IReport>();
+                    await using var app = builder.Build();
+                    return await app.RunAsync(args);
+                }
+            }
+            """;
+        return new GeneratorFixture([host]).Emit().GetType("Program")!.GetMethod("Run")!
+            .CreateDelegate<Func<string[], Task<int>>>();
+    });
+
+    [Theory]
+    [InlineData("report", "read")]
+    [InlineData("local", "filtered")]
+    public async Task HostReportsMissingRequiredImport(string group, string command)
+    {
+        using var error = new StringWriter();
+        var previous = Console.Error;
+        try
+        {
+            Console.SetError(error);
+            Assert.Equal(1, await RunHost.Value([group, command]));
+        }
+        finally { Console.SetError(previous); }
+        Assert.Contains("IReport", error.ToString());
+    }
+
+    [Fact]
+    public async Task HostCommandBusinessExceptionStillPropagates()
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => RunHost.Value(["local", "fail"]));
+        Assert.Equal("command failed", ex.Message);
+    }
+
     [Theory]
     [InlineData("local", "Faulty", "IBindingProbe", "Bind", "read refused")]
     [InlineData("reverse", "CommandHost", "ICallback", "Echo", "echo refused")]

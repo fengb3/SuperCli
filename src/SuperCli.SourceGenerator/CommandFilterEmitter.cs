@@ -38,6 +38,17 @@ public static class CommandFilterEmitter
                    .WithKeyword("static")
                    .WithKeyword("partial");
 
+                cls.AppendLine("""
+                    private static T ResolveForCommand<T>(IServiceProvider sp, CommandExecuteContext context) where T : notnull
+                    {
+                        try { return sp.GetRequiredService<T>(); }
+                        catch (global::System.InvalidOperationException ex)
+                        {
+                            throw new global::SuperCli.Exceptions.CommandExitException(1, $"Cannot activate command '{context.CommandName}': {ex.Message}");
+                        }
+                    }
+                    """);
+
                 foreach (var model in models)
                 {
                     if (model is null) continue;
@@ -77,14 +88,14 @@ public static class CommandFilterEmitter
         // Step 1: 从 DI 获取用户 filter 实例
         for (int i = 0; i < userFilters.Count; i++)
         {
-            m.AppendLine($"var filter{i} = sp.GetRequiredService<global::{userFilters[i]}>();");
+            m.AppendLine($"var filter{i} = ResolveForCommand<global::{userFilters[i]}>(sp, context);");
         }
 
         // Step 2: 内置 ParseArgsFilter（不从 DI 获取，独立命名）
         m.AppendLine($"var filter_parse_args = new ParseArgsFilter__{sanitizedId}();");
 
         // Step 3: 从 DI 获取命令实例
-        m.AppendLine($"var instance = sp.GetRequiredService<global::{model.ContainingType}>();");
+        m.AppendLine($"var instance = ResolveForCommand<global::{model.ContainingType}>(sp, context);");
 
         // Step 4: 构建 filter 调用链
         m.AppendLine();
