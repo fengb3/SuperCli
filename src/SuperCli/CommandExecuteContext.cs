@@ -2,9 +2,9 @@
 
 public class CommandExecuteContext
 {
-    public string CommandName { get; set; }
+    public string CommandName { get; set; } = string.Empty;
 
-    public string[] Arguments { get; set; }
+    public string[] Arguments { get; set; } = [];
     
     public int CommandDepth { get; set; }
     
