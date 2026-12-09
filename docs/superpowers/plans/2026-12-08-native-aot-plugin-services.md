@@ -104,7 +104,7 @@
 | 宿主反向服务管理表（88） | 保留上述 64 字节前缀，Header.byteSize 写 88。追加 EnterCall@64、LeaveCall@72、BeginWait@80 三个 Cdecl 指针。宿主向本连接提供匹配的服务时发布扩展表。插件在建立容器前校验长度及三个非空槽；没有匹配服务的连接和纯命令端仍支持 64 字节表。插件自己的管理表可保持 64 字节。 |
 | 反向调用票据（16） | `u64 ticket@0, u64 chain@8`。两者非零，ticket 只能在签发它的连接释放。 |
 | Binding（32）、ContractTable（40+N×P） | Binding 为 Header、`u64 instance@8, ContractTable* table@16, u32 tableBytes@24, u32 reserved@28`。表为 Header、`byte contractSha256[32]@8`、从偏移 40 起的 N 个必需非空函数地址。绑定须核对请求的契约 ID、版本、双重表长及指纹。任一失败均在读业务槽前结束。 |
-| Call（64） | Header、`u64 chain@8, scope@16, operation@24, sinkId@32, deliverFn*@40, isCancelledFn*@48, u32 flags@56, u32 reserved@60`。scope 在接收端的当前连接命名空间内。flags 位 0 表示启动前已请求取消，位 1 表示携带绑定路径，其他位为 0。链 ID 由宿主统一签发，所有嵌套和反向调用沿用链身份。本地另存链与任务作用域的映射。 |
+| Call（64） | Header、`u64 chain@8, scope@16, operation@24, sinkId@32, deliverFn*@40, isCancelledFn*@48, u32 flags@56, u32 reserved@60`。scope 在接收端的当前连接命名空间内。flags 位 0 表示启动前已请求取消，位 1 表示携带绑定路径，位 2 仅用于宿主在关闭期间授权的内置日志回调，其他位为 0。该日志调用只在本次关闭有效，可绑定或调用宿主根作用域的日志服务。其他服务仍遵循正常的关闭规则。链 ID 由宿主统一签发，所有嵌套和反向调用沿用链身份。本地另存链与任务作用域的映射。 |
 | 带绑定路径的 Call（80） | 保留 Call 前缀，位 1 置位且 byteSize 至少为 80。追加 `BindingToken* path@64, i32 count@72, u32 reserved@76=0`。每项 16 字节，是不解引用的签发模块标识（指针宽度）和模块内唯一 u64 序号。count 必须为正，path 非空。发送方固定数组到本次原生入口返回，接收方在执行业务前复制。解析导出委托时将该绑定的 token 加入路径，跨模块或 Task.Run 仍可检测真实循环；同链独立分支可并发等待。普通无绑定路径的 Call 仍为 64 字节。编译后的服务适配器须支持位 1，旧适配器应按未知标志拒绝。 |
 | 固定宽度结果 | 调用方提供对齐的 out 指针。可空结果额外提供单独的 u8* hasValue。固定宽度入参直接传值，可空入参依次传 u8 hasValue 和底层值。变长入参传 Slice*。字符串结果交付原始 UTF-8，DTO/数组结果交付 JSON。 |
 

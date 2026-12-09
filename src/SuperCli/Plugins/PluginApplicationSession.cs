@@ -113,7 +113,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
             scopes = session.scopes;
             var local = new ServiceEndpoint(session.HostServices, scopes.Root, offers.Select(o => new BindRequest(o.ContractId, o.Fingerprint, o.ExportId)));
             host = offers.Length == 0 ? local.Publish() : HostCallAdmission.Publish(local);
-            try { Channel = new(local, host, session.connect(plugin, host, new(offers, session.validateScopes))); }
+            try { Channel = new(local, () => host, session.connect(plugin, host, new(offers, session.validateScopes))); }
             catch { Close(host); throw; }
         }
 
@@ -147,7 +147,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
 
         public void Dispose()
         {
-            try { Close(Channel.Peer); }
+            try { Channel.ClosePeer(); }
             finally { Close(host); }
         }
     }
@@ -192,7 +192,7 @@ internal sealed class PluginCallChain : IDisposable
     private static readonly AsyncLocal<PluginCallChain?> Active = new();
     private readonly PluginCallChain? previous = Active.Value;
     private volatile bool ended;
-    internal static PluginCallChain? Current => Active.Value is { ended: false } chain ? chain : null;
+    internal static PluginCallChain? Current => Active.Value is { ended: false } chain && chain.Incoming?.IsCleanupLog != true ? chain : null;
     internal ulong Id { get; }
     internal IServiceProvider Services { get; }
     internal PluginEndpoint.Lease? Incoming { get; }
@@ -208,7 +208,7 @@ internal sealed class PluginCallChain : IDisposable
         Services = services;
         Incoming = incoming;
         Scope = incoming?.ScopeValue as PluginServiceScope ?? scope;
-        if (incoming != null && Scope != null)
+        if (incoming is { IsCleanupLog: false } && Scope != null)
         {
             applicationAdmission = Scope.Directory.Application?.EnterUse(Scope.ContainsChain(Id));
             try { scopeAdmission = Scope.Enter(Id); }

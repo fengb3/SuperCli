@@ -120,11 +120,13 @@ public static unsafe class PluginAbi
         return new(slice->Data, slice->Count);
     }
 
+    internal const uint CleanupLog = 4;
+
     public static void ValidateCall(Call* call)
     {
         CheckHeader(call, (uint)sizeof(Call));
         Require(call->Chain != 0 && call->Deliver != null && call->IsCancelled != null &&
-            (call->Flags & ~(1u | BindingPath.Present)) == 0 && call->Reserved == 0, "Invalid plugin call context.");
+            (call->Flags & ~(1u | BindingPath.Present | CleanupLog)) == 0 && call->Reserved == 0, "Invalid plugin call context.");
         if ((call->Flags & BindingPath.Present) != 0) CheckHeader(call, (uint)sizeof(ServiceCallFrame));
     }
 

@@ -43,6 +43,21 @@ public sealed class PluginServiceBinding
         try
         {
             ServiceChannel? link = null;
+            if (Category != null && owner.Directory.Application == null)
+            {
+                link = channel();
+                if (link.Local.CurrentCleanupChain is > 0 and var cleanup)
+                {
+                    // The local scope/endpoint is draining. The host keeps its root logger
+                    // alive for this close, including first-time category binding in Dispose.
+                    using var restore = BindingPath.Install(null);
+                    call.Context = call.Sink.CreateCall(chain: cleanup);
+                    call.Context.Flags |= CleanupLog;
+                    call.SetBinding(GetBinding(link, call.Context, null), import.Slots);
+                    call.Channel = link;
+                    return call;
+                }
+            }
             HostCallAdmission? admission = null;
             ulong? issued = null;
             if (owner.Directory.Application is { } app) call.Lifetime = app.EnterUse(nested);
@@ -51,7 +66,7 @@ public sealed class PluginServiceBinding
                 ulong inherited = nested ? current!.Id : 0;
                 owner.CheckOpen(inherited);
                 if (invocation != owner) invocation.CheckOpen(inherited);
-                link = channel();
+                link ??= channel();
                 admission = HostCallAdmission.Acquire(link.Peer, owner.PeerScope, invocation.PeerScope,
                     inherited, call.Sink);
                 call.Lifetime = admission;

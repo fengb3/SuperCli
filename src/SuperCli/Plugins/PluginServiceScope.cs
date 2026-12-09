@@ -135,7 +135,7 @@ internal sealed class ScopeDirectory
 
 internal readonly record struct ScopePair(ulong Local, ulong Remote);
 
-internal unsafe sealed class ServiceChannel(PluginEndpoint local, Endpoint host, Endpoint peer)
+internal unsafe sealed class ServiceChannel(PluginEndpoint local, Func<Endpoint> host, Endpoint peer)
 {
     internal PluginEndpoint Local => local;
     internal Endpoint Peer => peer;
@@ -166,8 +166,24 @@ internal unsafe sealed class ServiceChannel(PluginEndpoint local, Endpoint host,
 
     internal void Close(ScopePair pair)
     {
-        try { if (pair.Remote != 0) CloseScope(peer, pair.Remote); }
-        finally { CloseScope(host, pair.Local); }
+        try { if (pair.Remote != 0) ClosePeer(pair.Remote); }
+        finally { CloseScope(host(), pair.Local); }
+    }
+
+    // A close owns the peer's synchronous DI cleanup and its log callbacks until it returns.
+    // Only root logging binds and slots may use this host-issued chain.
+    internal void ClosePeer(ulong scope = 0)
+    {
+        using var sink = new PluginCallSink();
+        var call = sink.CreateCall();
+        local.AllowCleanupLogs(call.Chain);
+        try
+        {
+            int status = scope == 0 ? peer.Table->Close(peer.Connection, &call)
+                : peer.Table->CloseScope(peer.Connection, scope, &call);
+            sink.ThrowIfFailed(status);
+        }
+        finally { local.RevokeCleanupLogs(call.Chain); }
     }
 
     private static void CloseScope(Endpoint endpoint, ulong scope)

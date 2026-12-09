@@ -20,7 +20,12 @@ public abstract unsafe class PluginEndpoint
 
     private readonly object gate = new();
     private readonly AsyncLocal<Node?> currentCleanup = new();
+    private readonly HashSet<ulong> cleanupLogChains = [];
     private readonly Node root;
+    internal ulong CurrentCleanupChain => currentCleanup.Value is { } node && !node.Drained.Task.IsCompleted
+        ? node.CleanupChain : 0;
+    internal void AllowCleanupLogs(ulong chain) { lock (gate) cleanupLogChains.Add(chain); }
+    internal void RevokeCleanupLogs(ulong chain) { lock (gate) cleanupLogChains.Remove(chain); }
     private readonly Dictionary<ulong, Node> scopes = [];
     private readonly Dictionary<ulong, ulong> peerScopes = [];
     private readonly Dictionary<ulong, Node> instances = [];
@@ -95,7 +100,8 @@ public abstract unsafe class PluginEndpoint
         internal readonly HashSet<Node> Children = [];
         internal readonly TaskCompletionSource Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string? Contract;
-        internal ulong PeerScope;
+        internal ulong PeerScope, CleanupChain;
+        internal bool IsLogger;
         internal bool Closing, Disposing;
         internal Exception? CleanupFailure;
     }
@@ -106,6 +112,7 @@ public abstract unsafe class PluginEndpoint
         private readonly PluginEndpoint owner;
         internal readonly Node[] Nodes;
         internal bool Released;
+        internal bool IsCleanupLog;
         internal HashSet<ulong>? Operations;
         internal BindingToken[]? Bindings;
         public ulong Chain { get; }
@@ -175,7 +182,7 @@ public abstract unsafe class PluginEndpoint
         {
             var node = owner.Bound(instance);
             if (node.Contract != contractId) throw new PluginConfigurationException("Plugin instance contract mismatch.");
-            var lease = owner.Enter(*call, node);
+            var lease = owner.Enter(*call, node, node.IsLogger);
             lease.Bindings = path;
             return lease;
         }
@@ -227,9 +234,12 @@ public abstract unsafe class PluginEndpoint
     }
 
     // Must hold gate. A lease covers both the binding owner's scope and the invocation scope.
-    private Lease Enter(Call call, Node value)
+    private Lease Enter(Call call, Node value, bool logger = false)
     {
         var scope = Scope(call.Scope);
+        bool cleanupLog = (call.Flags & CleanupLog) != 0;
+        if (cleanupLog != cleanupLogChains.Contains(call.Chain) || (cleanupLog && (!logger || scope != root)))
+            throw ClosedHandle();
         if (chainScopes.TryGetValue(call.Chain, out ulong existing) && existing != scope.Id)
             throw new PluginConfigurationException("Plugin call chain scope mismatch.");
         Node[] nodes = new[] { root, scope, value.Parent ?? root, value }.Distinct().ToArray();
@@ -237,7 +247,7 @@ public abstract unsafe class PluginEndpoint
             if (node.Disposing || (node.Closing && !node.Chains.ContainsKey(call.Chain))) throw ClosedHandle();
         foreach (var node in nodes) node.Chains[call.Chain] = node.Chains.GetValueOrDefault(call.Chain) + 1;
         chainScopes[call.Chain] = scope.Id;
-        return new Lease(this, call.Chain, scope, value, nodes);
+        return new Lease(this, call.Chain, scope, value, nodes) { IsCleanupLog = cleanupLog };
     }
 
     private void Leave(Lease lease)
@@ -271,6 +281,7 @@ public abstract unsafe class PluginEndpoint
         }
         foreach (var child in node.Children)
         {
+            if (!child.Closing) child.CleanupChain = node.CleanupChain;
             child.Closing = true;
             Collect(child, ready);
         }
@@ -330,6 +341,7 @@ public abstract unsafe class PluginEndpoint
         bool wait;
         lock (gate)
         {
+            if (!node.Closing) node.CleanupChain = callerChain;
             node.Closing = true;
             // A disposer can reenter Close on a parent that is waiting for this very disposer.
             bool inCleanup = currentCleanup.Value is { } current && !current.Drained.Task.IsCompleted;
@@ -427,7 +439,7 @@ public abstract unsafe class PluginEndpoint
             lock (owner.gate)
             {
                 parent = owner.Scope(scope);
-                lease = owner.Enter(*call, parent);
+                lease = owner.Enter(*call, parent, parsed.Category != null && parent == owner.root);
                 lease.Bindings = path;
             }
             var instance = owner.Bind(lease, parent.Value, parsed);
@@ -439,7 +451,10 @@ public abstract unsafe class PluginEndpoint
                 ValidateBinding(&result, allowed.Fingerprint, instance.Slots);
                 lock (owner.gate)
                 {
-                    var node = new Node(result.Instance, instance.Value, parent, NodeKind.Instance) { Contract = parsed.ContractId };
+                    var node = new Node(result.Instance, instance.Value, parent, NodeKind.Instance)
+                    {
+                        Contract = parsed.ContractId, IsLogger = parsed.Category != null && parent == owner.root
+                    };
                     owner.instances.Add(node.Id, node);
                     parent.Children.Add(node);
                     InstanceOwners.TryAdd(node.Id, owner);

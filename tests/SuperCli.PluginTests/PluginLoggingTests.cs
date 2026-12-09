@@ -115,6 +115,60 @@ public sealed class PluginLoggingTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplicationCloseForwardsDisposalLogs(bool singleton)
+    {
+        var host = Host.Replace("services.ExportPluginLogging();",
+            "services.ExportPluginLogging(); services.ExportSingleton<ISecond>(_ => new Callback());") +
+            " public sealed class Callback : ISecond { public string Read() => \"host\"; }";
+        var lifetime = singleton ? "Singleton" : "Scoped";
+        var plugin = $$"""
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Logging;
+            using SuperCli.PluginTests;
+            namespace SuperCli;
+            internal static partial class PluginServices
+            {
+                static partial void Configure(IServiceCollection services)
+                {
+                    services.ImportHostLogging();
+                    services.ImportService<ISecond>();
+                    services.Add{{lifetime}}<Writer>();
+                    services.Export{{lifetime}}<IFirst>(sp => sp.GetRequiredService<Writer>());
+                }
+            }
+            internal sealed class Writer(ILogger<Writer> log, ISecond callback) : IFirst, {{(singleton ? "IAsyncDisposable" : "IDisposable")}}
+            {
+                public string Read() { {{(singleton ? "_ = log.IsEnabled(LogLevel.Warning);" : "")}} return callback.Read(); }
+                {{(singleton ? "public async ValueTask DisposeAsync() { await Task.Yield(); Release(); }"
+                             : "public void Dispose() => Release();")}}
+                private void Release()
+                {
+                    log.LogWarning("released");
+                    try { callback.Read(); }
+                    catch (ObjectDisposedException) { return; }
+                    throw new Exception("Business calls cannot start during application shutdown.");
+                }
+            }
+            """;
+        var h = new GeneratorFixture([host], assemblyName: "LogHost").Emit();
+        var module = new PluginServiceBindingTests.Module("LogPlugin", plugin, independentRuntime: true);
+        var app = PluginServiceBindingTests.Build(null, h, module);
+        var capture = app.Services.GetRequiredService<Capture>();
+        var scope = app.CreateAsyncScope();
+        Assert.Equal("host", scope.ServiceProvider.GetRequiredService<IFirst>().Read());
+        Assert.Empty(capture.Events);
+
+        await Task.Run(async () => await app.DisposeAsync()).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("released", Assert.Single(capture.Events).Message);
+        Assert.Equal(["SuperCli.Writer"], capture.Categories);
+    }
+
     [Fact]
     public async Task HostLoggerFactoryAppliesItsConfiguredProviderFilter()
     {

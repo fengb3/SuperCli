@@ -43,7 +43,7 @@ public static class PluginInvocation
         internal Endpoint Host { get; } = host;
         internal HostOffers Offers { get; } = offers;
         private ServiceChannel? channel;
-        internal ServiceChannel Channel => LazyInitializer.EnsureInitialized(ref channel, () => new(this, Publish(), Host));
+        internal ServiceChannel Channel => LazyInitializer.EnsureInitialized(ref channel, () => new(this, Publish, Host));
         public override object OpenScope(object root, ulong peerScope) => scopes.Create(peerScope);
         public override void CloseScope(object scope) => DisposeProvider((PluginServiceScope)scope);
         public override void CloseRoot(object state)
