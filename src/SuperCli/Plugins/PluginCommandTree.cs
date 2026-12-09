@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using SuperCli.Exceptions;
 
 namespace SuperCli.Plugins;
@@ -6,8 +7,10 @@ public enum CommandRouteKind { Help, Version, Unknown, Local, Plugin }
 
 public sealed class CommandRoute
 {
-    internal CommandRoute(CommandRouteKind kind, CommandNode node, string? unknownToken = null)
-        => (Kind, Node, UnknownToken) = (kind, node, unknownToken);
+    internal CommandRoute(PluginCommandTree tree, CommandRouteKind kind, CommandNode node, string? unknownToken = null)
+        => (Tree, Kind, Node, UnknownToken) = (tree, kind, node, unknownToken);
+
+    internal PluginCommandTree Tree { get; }
 
     public CommandRouteKind Kind { get; }
     public string[] Path => (string[])Node.Path.Clone();
@@ -28,15 +31,17 @@ internal sealed class CommandNode(string[] path)
     internal Func<IServiceProvider, CommandExecuteContext, Task<int>>? Execute { get; set; }
 }
 
-public sealed class PluginCommandTree
+public sealed class PluginCommandTree : IAsyncDisposable
 {
     private readonly CommandNode root = new([]);
     private readonly HostGlobalOption[] globals;
     private readonly HashSet<string> strippedSegments = new(StringComparer.Ordinal) { "--output" };
     public string Version { get; }
 
-    internal PluginCommandTree(HostCommandCatalog host, PluginRegistration[] registrations)
+    private readonly PluginApplicationSession? session;
+    internal PluginCommandTree(HostCommandCatalog host, PluginRegistration[] registrations, PluginApplicationSession? session = null)
     {
+        this.session = session;
         root.Summary = host.Description;
         Version = host.Version;
         globals = (HostGlobalOption[])host.GlobalOptions.Clone();
@@ -143,17 +148,17 @@ public sealed class PluginCommandTree
         var node = root;
         for (int i = 0; i < args.Length; i++)
         {
-            if (IsHelp(args[i])) return new(CommandRouteKind.Help, node);
-            if (node == root && args[i] == "--version") return new(CommandRouteKind.Version, root);
+            if (IsHelp(args[i])) return new(this, CommandRouteKind.Help, node);
+            if (node == root && args[i] == "--version") return new(this, CommandRouteKind.Version, root);
             if (!node.Children.TryGetValue(args[i], out var child))
-                return new(CommandRouteKind.Unknown, node, args[i]);
+                return new(this, CommandRouteKind.Unknown, node, args[i]);
             node = child;
             if (node.Command is null) continue;
             for (int j = i + 1; j < args.Length; j++)
-                if (IsHelp(args[j])) return new(CommandRouteKind.Help, node);
-            return new(node.Plugin is null ? CommandRouteKind.Local : CommandRouteKind.Plugin, node);
+                if (IsHelp(args[j])) return new(this, CommandRouteKind.Help, node);
+            return new(this, node.Plugin is null ? CommandRouteKind.Local : CommandRouteKind.Plugin, node);
         }
-        return new(CommandRouteKind.Help, node);
+        return new(this, CommandRouteKind.Help, node);
     }
 
     private static bool IsHelp(string token) => token is "--help" or "-h" or "-?";
@@ -161,6 +166,13 @@ public sealed class PluginCommandTree
     public string RenderHelp(CommandRoute route) => PluginHelp.Render(route.Node, globals);
 
     public async Task<int> DispatchAsync(IServiceProvider services, CommandExecuteContext context,
+        string[] args, CancellationToken token, Action? validateRequired)
+    {
+        using var admission = session?.EnterRun();
+        return await DispatchRunAsync(services, context, args, token, validateRequired);
+    }
+
+    internal async Task<int> DispatchRunAsync(IServiceProvider services, CommandExecuteContext context,
         string[] args, CancellationToken token, Action? validateRequired)
     {
         var route = Route(args);
@@ -177,10 +189,12 @@ public sealed class PluginCommandTree
         }
 
         validateRequired?.Invoke();
+        await using var borrowed = session?.BorrowCommandScope(services);
+        using var chain = new PluginCallChain(services, scope: borrowed);
         if (route.Kind == CommandRouteKind.Plugin)
         {
             // The native ABI is synchronous. Let it observe cancellation and return its exit code.
-            return await Task.Run(() => ExecutePlugin(route, args, context.OutputFormat, token));
+            return await Task.Run(() => ExecutePlugin(route, chain, args, context.OutputFormat, token));
         }
 
         context.CommandName = string.Join(' ', route.Node.Path);
@@ -192,8 +206,33 @@ public sealed class PluginCommandTree
 
     public int ExecutePlugin(CommandRoute route, string[] args, string outputFormat, CancellationToken token)
     {
-        if (route.Kind != CommandRouteKind.Plugin || route.Plugin is not { } plugin)
-            throw new ArgumentException("Execution requires a plugin command route.", nameof(route));
-        return NativePluginExecutor.Execute(plugin, route.Node.Path, args, outputFormat, token);
+        if (route.Tree != this || route.Kind != CommandRouteKind.Plugin)
+            throw new ArgumentException("Execution requires a plugin command route from this application.", nameof(route));
+        using var admission = session!.EnterRun();
+        var scope = admission.CreateAsyncScope();
+        try
+        {
+            using var chain = new PluginCallChain(scope.ServiceProvider);
+            return ExecutePlugin(route, chain, args, outputFormat, token);
+        }
+        finally { scope.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
     }
+
+    private int ExecutePlugin(CommandRoute route, PluginCallChain chain, string[] args, string outputFormat, CancellationToken token)
+    {
+        var plugin = route.Plugin!;
+        try
+        {
+            var request = new PluginRequest(plugin.Manifest.CatalogId, route.Node.Path, args, outputFormat);
+            return session!.GetConnection(plugin).Execute(chain, request.ToUtf8(), token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return 130; }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Plugin '{plugin.Manifest.Id}' ({plugin.ManifestPath}) command '{string.Join(' ', route.Node.Path)}': {ex.Message}");
+            return 1;
+        }
+    }
+
+    public ValueTask DisposeAsync() => session?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

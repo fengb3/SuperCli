@@ -3,7 +3,8 @@
 [SuperCli.Demo](SuperCli.Demo) is the host. At startup it discovers published
 plugins in the `plugins` directory next to the app. [SuperCli.Demo.Plugin](SuperCli.Demo.Plugin)
 adds `calc square` to the host's `calc` group and introduces `text upper` and
-`text contains`.
+`text contains`. It also exports the greeting service used by the host's
+[`service greet` command](#call-a-plugin-service-and-receive-a-host-callback).
 
 Run the following from the repository root in PowerShell 7 with an SDK that
 targets .NET 10 and the Native AOT toolchain for your platform.
@@ -54,6 +55,25 @@ $LASTEXITCODE
 # 1
 ```
 
+### Call a plugin service and receive a host callback
+
+After building the host and publishing the plugin as shown above, run this
+host command from the repository root in the same PowerShell session.
+
+```powershell
+dotnet run --no-build --project $hostProject -- service greet Ada
+# Hello, Ada! Greetings from SuperCli.Demo.
+```
+
+Both projects reference the same [two public interfaces](SuperCli.Demo.Contracts/Greeting.cs).
+The [host](SuperCli.Demo/Program.cs) imports `IPluginGreeting` and exports `IHostInfo`.
+The [host command](SuperCli.Demo/ServiceCommands.cs) calls `greeting.Greet("Ada")`.
+The [plugin](SuperCli.Demo.Plugin/GreetingService.cs) builds the greeting and reads
+`host.Name` through its imported `IHostInfo`. That property runs in the host and
+returns `SuperCli.Demo`. The plugin returns the complete greeting for the host to print.
+
+### Run with a Native AOT host
+
 For a Native AOT host on Windows, publish the host for the same RID, then copy
 the same plugin directory alongside it.
 
@@ -64,4 +84,6 @@ $plugins = New-Item -ItemType Directory -Force "$aotHost/plugins"
 Copy-Item -LiteralPath $pluginDir -Destination $plugins.FullName -Recurse -Force
 & "$aotHost/SuperCli.Demo.exe" calc square --value 12
 # 144
+& "$aotHost/SuperCli.Demo.exe" service greet Ada
+# Hello, Ada! Greetings from SuperCli.Demo.
 ```

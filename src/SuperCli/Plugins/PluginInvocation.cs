@@ -1,22 +1,76 @@
 using Microsoft.Extensions.DependencyInjection;
 using SuperCli.Exceptions;
+using SuperCli.Plugins.Interop;
+using static SuperCli.Plugins.Interop.PluginAbi;
 
 namespace SuperCli.Plugins;
 
 /// <summary>Runtime bridge used by the generated native export in a plugin assembly.</summary>
 public static class PluginInvocation
 {
-    public static unsafe int Execute(byte* buffer, int byteCount, delegate* unmanaged[Cdecl]<void*, int> isCancelled,
-        void* invocation, string id, string catalogId, Func<IServiceProvider> getProvider,
-        Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand)
+    public static PluginEndpoint CreateEndpoint(IServiceCollection services, PluginServiceCatalog catalog, string catalogId,
+        Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand)
+    {
+        var registered = catalog.Reconcile(services);
+        if (offers.Exports.Length != 0) HostCallAdmission.Validate(host);
+        var scopes = new ScopeDirectory();
+        CommandEndpoint? endpoint = null;
+        IServiceCollection snapshot = new ServiceCollection();
+        foreach (var descriptor in services) snapshot.Add(descriptor);
+        registered.AddImports(snapshot, offers.Exports, (sp, import, offer) =>
+            new(scopes.Find(sp), () => endpoint!.Channel, import, offer, "host"));
+        if (catalog.Imports.Any(i => i.Contract == typeof(Logging.IPluginLog)))
+            Logging.PluginLoggerFactory.AddTo(snapshot);
+        var root = snapshot.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = offers.ValidateScopes });
+        try
+        {
+            scopes.AttachRoot(root);
+            return endpoint = new CommandEndpoint(root, scopes, registered, catalogId, host, offers, resolveCommand);
+        }
+        catch
+        {
+            DisposeProvider(root);
+            throw;
+        }
+    }
+
+    internal sealed class CommandEndpoint(ServiceProvider root, ScopeDirectory scopes, RegisteredServices services, string catalogId,
+        Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolve)
+        : ServiceEndpoint(services, scopes.Root, services.Catalog.Exports.Select(e =>
+            new BindRequest(e.Metadata.ContractId, e.Metadata.Fingerprint, e.Metadata.ExportId)))
+    {
+        internal RegisteredServices Services { get; } = services;
+        internal Endpoint Host { get; } = host;
+        internal HostOffers Offers { get; } = offers;
+        private ServiceChannel? channel;
+        internal ServiceChannel Channel => LazyInitializer.EnsureInitialized(ref channel, () => new(this, Publish, Host));
+        public override object OpenScope(object root, ulong peerScope) => scopes.Create(peerScope);
+        public override void CloseScope(object scope) => DisposeProvider((PluginServiceScope)scope);
+        public override void CloseRoot(object state)
+        {
+            DisposeProvider(scopes.Root);
+            DisposeProvider(root);
+        }
+
+        public override unsafe int Execute(Lease lease, ReadOnlySpan<byte> request, Call call)
+        {
+            var provider = ((PluginServiceScope)lease.ScopeValue).ServiceProvider;
+            using var chain = new PluginCallChain(provider, lease);
+            return ExecuteRequest(request, PluginId, catalogId, provider, resolve,
+                () => call.IsCancelled(call.SinkId) != 0);
+        }
+    }
+
+    private static void DisposeProvider(IAsyncDisposable provider) =>
+        Task.Run(async () => await provider.DisposeAsync().ConfigureAwait(false)).GetAwaiter().GetResult();
+
+    private static int ExecuteRequest(ReadOnlySpan<byte> buffer, string id, string catalogId, IServiceProvider provider,
+        Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand, Func<bool> isCancelled)
     {
         string? commandName = null;
         try
         {
-            if (byteCount <= 0) throw new PluginRequestException("Plugin request length must be positive.");
-            if (buffer == null) throw new PluginRequestException("Plugin request buffer is null.");
-            if (isCancelled == null) throw new PluginRequestException("Plugin cancellation callback is null.");
-            var request = PluginRequest.Read(new ReadOnlySpan<byte>(buffer, byteCount));
+            var request = PluginRequest.Read(buffer);
             commandName = string.Join(" ", request.Path);
             if (request.CatalogId != catalogId)
                 throw new PluginRequestException("Plugin catalog fingerprint does not match the request.");
@@ -24,8 +78,7 @@ public static class PluginInvocation
 
             // A synchronous ABI caller may hold a single-thread synchronization context.
             // Give async commands a thread-pool context before synchronously joining them.
-            return Task.Run(() => RunAsync(request, commandName, command, getProvider,
-                () => isCancelled(invocation) != 0)).GetAwaiter().GetResult();
+            return Task.Run(() => RunAsync(request, commandName, command, provider, isCancelled)).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
@@ -55,13 +108,15 @@ public static class PluginInvocation
             return 1;
         }
         var location = commandName == null ? "" : $" command '{commandName}'";
-        var reason = ex is PluginRequestException ? ex.Message : $"Unexpected {ex.GetType().Name}.";
+        var reason = ex is PluginRequestException or PluginServiceException or PluginConfigurationException
+            ? ex.Message
+            : $"Unexpected {ex.GetType().Name}.";
         WriteError($"Plugin '{id}'{location} failed: {reason}");
         return 1;
     }
 
     private static async Task<int> RunAsync(PluginRequest request, string commandName,
-        Func<IServiceProvider, CommandExecuteContext, Task<int>> command, Func<IServiceProvider> getProvider,
+        Func<IServiceProvider, CommandExecuteContext, Task<int>> command, IServiceProvider provider,
         Func<bool> isCancelled)
     {
         if (isCancelled()) return 130;
@@ -72,14 +127,13 @@ public static class PluginInvocation
         {
             try
             {
-                await using var scope = getProvider().CreateAsyncScope();
-                var context = scope.ServiceProvider.GetRequiredService<CommandExecuteContext>();
+                var context = provider.GetRequiredService<CommandExecuteContext>();
                 context.Arguments = request.Args;
                 context.CommandName = commandName;
                 context.CommandDepth = request.Path.Length;
                 context.OutputFormat = request.OutputFormat;
                 context.CancellationToken = cancellation.Token;
-                return await command(scope.ServiceProvider, context).ConfigureAwait(false);
+                return await command(provider, context).ConfigureAwait(false);
             }
             finally
             {

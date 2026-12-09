@@ -8,9 +8,12 @@
         <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
         <Version>0.0.0.1</Version>
         <PublishAot>true</PublishAot>
+        <!-- This source checkout references the generator directly instead of importing the NuGet build targets. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>
+      <ProjectReference Include="..\SuperCli.Demo.Contracts\SuperCli.Demo.Contracts.csproj" />
       <ProjectReference Include="..\..\src\SuperCli\SuperCli.csproj" />
       <ProjectReference Include="..\..\src\SuperCli.SourceGenerator\SuperCli.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>

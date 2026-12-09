@@ -12,7 +12,7 @@
     <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Compile the host's v1 manifest contract directly into the standalone MSBuild task. -->
+    <!-- Compile the host's v2 manifest contract directly into the standalone MSBuild task. -->
     <Compile Include="../SuperCli/Plugins/PluginManifest.cs" Link="PluginManifest.cs" />
     <Compile Include="../SuperCli/Exceptions/PluginConfigurationException.cs" Link="PluginConfigurationException.cs" />
     <PackageReference Include="Microsoft.Build.Framework" Version="17.14.28" PrivateAssets="all" ExcludeAssets="runtime" />

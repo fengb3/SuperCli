@@ -58,7 +58,7 @@ public static class OutputFormatterEmitter
                      .WithKeyword("public")
                      .WithKeyword("static");
 
-                    m.AppendLine("var remaining = new List<string>();");
+                    m.AppendLine("var remaining = new global::System.Collections.Generic.List<string>();");
                     m.AppendLine("var format = \"json\";");
 
                     m.For(f =>

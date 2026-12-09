@@ -1,64 +1,48 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SuperCli.Exceptions;
+using SuperCli.Plugins.Interop;
+using static SuperCli.Plugins.Interop.PluginAbi;
 
 namespace SuperCli.Plugins;
 
 internal static class NativePluginExecutor
 {
-    private const string ExportName = "supercli_execute_v1";
-    private sealed record Entry(nint Address, string? Error);
+    // Native AOT shared libraries stay mapped until the process exits, including images
+    // that do not export this version's connection entry point.
+    private static readonly ConcurrentDictionary<string, Lazy<MappedModule>> Entries = new(PluginRegistry.PathComparer);
 
-    // Registrations supply absolute, normalized paths. Each loaded library remains process-owned.
-    private static readonly ConcurrentDictionary<string, Lazy<Entry>> Entries = new(PluginRegistry.PathComparer);
-
-    internal static unsafe int Execute(PluginRegistration plugin, string[] path, string[] args,
-        string outputFormat, CancellationToken token)
+    private sealed class MappedModule(nint handle)
     {
-        var entry = Entries.GetOrAdd(plugin.LibraryPath, static library =>
-            new Lazy<Entry>(() => Load(library))).Value;
-        if (entry.Error != null)
-        {
-            Console.Error.WriteLine($"Plugin '{plugin.Manifest.Id}' ({plugin.ManifestPath}): {entry.Error} '{plugin.LibraryPath}'.");
-            return 1;
-        }
-
-        var request = new PluginRequest(plugin.Manifest.CatalogId, path, args, outputFormat).ToUtf8();
-        var execute = (delegate* unmanaged[Cdecl]<byte*, int, delegate* unmanaged[Cdecl]<void*, int>, void*, int>)entry.Address;
-        var invocation = GCHandle.Alloc(token);
-        try
-        {
-            fixed (byte* buffer = request)
-                return execute(buffer, request.Length, &IsCancelled, (void*)GCHandle.ToIntPtr(invocation));
-        }
-        finally
-        {
-            invocation.Free();
-        }
+        internal readonly Lazy<nint> ConnectEntry = new(() =>
+            NativeLibrary.TryGetExport(handle, EntryPoint, out var address) ? address : 0);
     }
 
-    private static Entry Load(string library)
+    internal static unsafe Endpoint Connect(PluginRegistration plugin, Endpoint host, HostOffers offers)
     {
-        nint handle;
-        try
+        var library = plugin.LibraryPath;
+        var pending = Entries.GetOrAdd(library, static path => new Lazy<MappedModule>(() => Load(path)));
+        MappedModule module;
+        try { module = pending.Value; }
+        catch
         {
-            handle = NativeLibrary.Load(library);
+            Entries.TryRemove(new KeyValuePair<string, Lazy<MappedModule>>(library, pending));
+            throw;
         }
+
+        var entry = module.ConnectEntry.Value;
+        if (entry == 0)
+            throw new PluginConfigurationException($"Could not find export '{EntryPoint}' in native library '{library}'.");
+        return PluginAbi.Connect((delegate* unmanaged[Cdecl]<ConnectIn*, Endpoint*, Call*, int>)entry,
+            host, offers, plugin.Manifest.CatalogId);
+    }
+
+    private static MappedModule Load(string library)
+    {
+        try { return new MappedModule(NativeLibrary.Load(library)); }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or FileLoadException)
         {
-            return new(0, "Could not load native library");
-        }
-        try
-        {
-            return new(NativeLibrary.GetExport(handle, ExportName), null);
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return new(0, $"Could not find export '{ExportName}' in native library");
+            throw new PluginConfigurationException($"Could not load native library '{library}'.", ex);
         }
     }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe int IsCancelled(void* invocation) =>
-        ((CancellationToken)GCHandle.FromIntPtr((nint)invocation).Target!).IsCancellationRequested ? 1 : 0;
 }

@@ -232,14 +232,14 @@ app --version           # Print version
 
 ## Architecture
 
-### Runtime command plugins
+### Runtime commands and typed plugin services
 
 A host opts in by registering a trusted directory before building the CLI.
 
 ```csharp
 var plugins = Path.Combine(AppContext.BaseDirectory, "plugins");
 Directory.CreateDirectory(plugins);
-var app = CliApplication.CreateBuilder().LoadPlugin(plugins).Build();
+await using var app = CliApplication.CreateBuilder().LoadPlugin(plugins).Build();
 return await app.RunAsync(args);
 ```
 
@@ -279,9 +279,35 @@ project. The [plugin demo](demo/README.md) shows how to build a plugin from this
 checkout and load it into SuperCli.Demo.
 
 The [win-x64 acceptance script](tests/PluginFixtures/Verify-PublishedPlugins.ps1)
-publishes both host types and two plugins and checks the original host hashes.
+publishes managed and native versions of the CLI and a commandless worker before it
+publishes any plugins. Both workers process two queued jobs using a service-only
+exporter and a second exporter that also contributes a command. The script prints
+the path to its package hashes, host hashes and process logs.
 Run it with PowerShell 7 and the Windows Python launcher (`py`) for the isolated
 Ctrl+C console test.
+
+#### Upgrading existing hosts and plugins to service ABI v2
+
+1. Upgrade the host to `SuperCli` 0.2.2 and each plugin to `SuperCli.PluginSdk`
+   0.2.2. This is the first release with plugin ABI v2. The acceptance
+   script builds these packages locally with a unique prerelease version.
+2. Reference the same public contract library on each side. Import contracts
+   with `ImportService<T>()` and export existing DI registrations using
+   `ExportSingleton<T>()`, `ExportScoped<T>()` or `ExportTransient<T>()`.
+   Plugins can import host services, including a scoped object used by a command.
+3. Publish the host and each plugin independently for the same process RID.
+   Republish **all** plugins, including existing command-only plugins. A v2
+   host expects `schemaVersion: 2`, `abiVersion: 2` and `supercli_connect_v2`.
+4. Stop the host, replace each native library and its matching manifest from the
+   same publish output together with any native dependencies, then restart.
+   Subsequent compatible plugin installations use the existing host binaries.
+
+Run the [bidirectional service demo](demo/README.md#call-a-plugin-service-and-receive-a-host-callback)
+to call a plugin from a host command and see the plugin read a value from the host.
+The [DI guide](skill/supercli/references/di.md) shows a commandless queue loop,
+keyed imports, disposal and plugin logging. The [worker](tests/PluginFixtures/WorkerHost/Program.cs)
+and [service-only plugin](tests/PluginFixtures/ExporterA/Services.cs) run against
+the same [contract](tests/PluginFixtures/ServiceContracts/Contracts.cs).
 
 ### Source generator
 

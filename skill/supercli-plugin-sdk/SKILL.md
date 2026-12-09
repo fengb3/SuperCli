@@ -1,11 +1,11 @@
 ---
 name: supercli-plugin-sdk
-description: Use when developing or publishing a SuperCli runtime command plugin with SuperCli.PluginSdk, adding commands to a published host, or diagnosing a plugin that appears in help but fails to execute.
+description: Use when developing or publishing a SuperCli command or typed service plugin with SuperCli.PluginSdk, adding commands to a published host, or diagnosing a plugin that appears in help but fails to execute.
 ---
 
 # SuperCli 插件开发
 
-这份指南适用于 v1 插件协议。先确认插件项目能从配置的 NuGet 源还原所选版本的 `SuperCli.PluginSdk`，并向宿主维护者取得 `builder.LoadPlugin(path)` 实际登记的路径和宿主进程 RID，例如 `win-x64`。普通 .NET 和 Native AOT 宿主使用相同的原生插件发布物。
+这份指南适用于 v2 插件协议（schemaVersion 和 abiVersion 均为 2）。先确认插件项目能从配置的 NuGet 源还原所选版本的 `SuperCli.PluginSdk`，并向宿主维护者取得 `builder.LoadPlugin(path)` 实际登记的路径和宿主进程 RID，例如 `win-x64`。普通 .NET 和 Native AOT 宿主使用相同的原生插件发布物。
 
 ## 写一个独立命令
 
@@ -83,4 +83,50 @@ $sameHost = $before -eq $after
 | --- | --- |
 | 根或分组帮助里没有新命令 | 复核实际扫描路径、清单放置层级、清单 RID 和入口文件是否存在。含无效清单的一次扫描会整体失败，先看宿主报告的来源路径。 |
 | 启动时出现 `Command path conflict` | 按英文 `Host:` 或 `Plugin:` 标签找到占用路径的双方。保留共享组，调整重复叶子或占用分组名的叶子。 |
-| 帮助正常，执行失败 | 帮助只读清单。先读 stderr，补齐宿主必填项（如 `--profile`）或修正叶子参数。加载错误查实际库的架构与原生依赖，导出错误查 `supercli_execute_v1`，指纹错误查 `catalogId`。错配时从同一次发布重新复制清单和库。 |
+| 帮助正常，执行失败 | 帮助只读清单。先读 stderr，补齐宿主必填项（如 `--profile`）或修正叶子参数。加载错误查实际库的架构与原生依赖，导出错误查 `supercli_connect_v2`，指纹错误查 `catalogId`。错配时从同一次发布重新复制清单和库。 |
+
+## Exporting services and upgrading a deployment
+
+Define public interfaces and DTOs in an ordinary shared contract assembly.
+Reference it from the host and each plugin project. The host can export
+`IJob` as a scoped service and import `IReport`. A service-only plugin can
+consume that host object and export two named, keyed implementations.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Reports;
+namespace SuperCli;
+
+internal static partial class PluginServices
+{
+    static partial void Configure(IServiceCollection services)
+    {
+        services.ImportService<IJob>();
+        services.AddScoped<Report>();
+        services.ExportScoped<IReport>(p => p.GetRequiredService<Report>());
+        services.ExportSingleton<ITarget>(_ => new Target("text"), key: "format", name: "text");
+        services.ExportSingleton<ITarget>(_ => new Target("html"), key: "format", name: "html");
+    }
+}
+
+internal record Target(string Name) : ITarget;
+internal sealed class Report(IJob job) : IReport
+{
+    public string Write(string work) => $"{work}: {job.Increment()}";
+    public Task<string> FinishAsync(string work) => Task.FromResult(Write(work));
+}
+```
+
+The generated service-only manifest contains `commands: []`. A mixed plugin
+can add a normal command whose constructor accepts `IJob`. A worker can call
+`Build()`, create an async scope per queue item and resolve
+`GetServices<IReport>()` or `GetKeyedServices<ITarget>("format")` directly.
+Await operations before disposing the scope and dispose the application on shutdown.
+
+To upgrade a v1 installation, pin the host's `SuperCli` and every plugin's
+`SuperCli.PluginSdk` to the same available v2-capable package version. Publish the
+host first and republish every plugin separately for the host's process RID,
+including plugins containing only commands. Stop the host, replace each manifest
+and the library it names from one publish output, include native dependencies,
+then restart. When a contract's DTO shape changes, rebuild both sides against
+the same contract. A mismatched contract fingerprint fails on first binding.

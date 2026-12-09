@@ -40,6 +40,19 @@ public sealed class PluginRegistryTests : IDisposable
     }
 
     [Fact]
+    public async Task ApplicationCannotExecuteACommandRouteFromAnotherSnapshot()
+    {
+        var manifest = WriteManifest("Later", configure: value =>
+            value["commands"] = JsonNode.Parse("""[{"path":["later"]}]"""));
+        var empty = Directory.CreateDirectory(Path.Combine(root.FullName, "empty"));
+        static Plugins.HostCommandCatalog Host() => new("", "", [], [], []);
+        await using var first = builder.LoadPlugin(empty.FullName).CreatePluginTree(Host)!;
+        await using var second = builder.LoadPlugin(manifest).CreatePluginTree(Host)!;
+        string[] args = ["later"];
+        Assert.Throws<ArgumentException>(() => first.ExecutePlugin(second.Route(args), args, "json", default));
+    }
+
+    [Fact]
     public void RelativePathUsesCallingWorkingDirectory()
     {
         var manifest = WriteManifest("A");
@@ -93,6 +106,27 @@ public sealed class PluginRegistryTests : IDisposable
     }
 
     [Fact]
+    public void V1InMixedBatchKeepsPriorSnapshot()
+    {
+        builder.LoadPlugin(WriteManifest("A"));
+        var previous = builder.Plugins.Snapshot();
+        WriteManifest("B");
+        var old = WriteManifest("Legacy", configure: json =>
+        {
+            json["schemaVersion"] = 1;
+            json["abiVersion"] = 1;
+            json.Remove("rid");
+        });
+
+        var error = Assert.Throws<PluginConfigurationException>(() => builder.LoadPlugin(root.FullName));
+        Assert.Contains(old, error.Message);
+        Assert.Contains("schemaVersion=1", error.Message);
+        Assert.Contains("abiVersion=1", error.Message);
+        Assert.Contains("Republish the host and plugin with matching SuperCli and SuperCli.PluginSdk packages.", error.Message);
+        Assert.Equal(previous, builder.Plugins.Snapshot());
+    }
+
+    [Fact]
     public void MissingPathReportsSourceInEnglish()
     {
         var missing = Path.Combine(root.FullName, "missing");
@@ -103,9 +137,12 @@ public sealed class PluginRegistryTests : IDisposable
     [Theory]
     [InlineData("id", "\"\"", "id")]
     [InlineData("catalogId", "null", "catalogId")]
+    [InlineData("catalogId", "\"fixture\"", "SHA-256")]
+    [InlineData("imports", "null", "imports")]
+    [InlineData("exports", "null", "exports")]
     [InlineData("rid", "\"incompatible-rid\"", "RID")]
-    [InlineData("schemaVersion", "2", "schemaVersion")]
-    [InlineData("abiVersion", "2", "abiVersion")]
+    [InlineData("schemaVersion", "1", "schemaVersion")]
+    [InlineData("abiVersion", "1", "abiVersion")]
     [InlineData("library", "\"../A.dll\"", "file name")]
     [InlineData("library", "\"sub\\\\A.dll\"", "file name")]
     [InlineData("library", "\"C:A.dll\"", "file name")]
@@ -234,12 +271,14 @@ public sealed class PluginRegistryTests : IDisposable
         var directory = Directory.CreateDirectory(Path.Combine(root.FullName, subdirectory)).FullName;
         var metadata = new JsonObject
         {
-            ["schemaVersion"] = 1,
-            ["abiVersion"] = 1,
+            ["schemaVersion"] = 2,
+            ["abiVersion"] = 2,
             ["id"] = id,
             ["rid"] = RuntimeInformation.RuntimeIdentifier,
             ["library"] = id + ".dll",
-            ["catalogId"] = "fixture",
+            ["catalogId"] = new string('a', 64),
+            ["imports"] = new JsonArray(),
+            ["exports"] = new JsonArray(),
             ["commands"] = new JsonArray()
         };
         configure?.Invoke(metadata);

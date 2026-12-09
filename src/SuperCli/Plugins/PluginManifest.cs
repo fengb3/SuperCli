@@ -9,15 +9,19 @@ public sealed record PluginCommand(string[] Path, string Summary, string Example
 public sealed record PluginParameter(string Name, string Kind, string Type, bool Required, bool IsFlag,
     string? ShortName, string? Default, string Description);
 
+public sealed record PluginImport(string ContractId, string Fingerprint);
+public sealed record PluginExport(string ContractId, string Fingerprint, string ExportId, string? Key, string? Name,
+    string Lifetime);
+
 internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string Id, string Rid, string Library,
-    string CatalogId, PluginGroup[] Groups, PluginCommand[] Commands)
+    string CatalogId, PluginGroup[] Groups, PluginCommand[] Commands, PluginImport[] Imports, PluginExport[] Exports)
 {
     internal static PluginManifest Read(string path)
     {
         try
         {
             using var stream = File.OpenRead(path);
-            using var document = JsonDocument.Parse(stream);
+            using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = false });
             return new Reader(path).ReadManifest(document.RootElement);
         }
         catch (FileNotFoundException exception)
@@ -35,12 +39,13 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
     }
 
     internal static void ValidateCatalog(JsonElement catalog, string source, string targetRid, string library) =>
-        new Reader(source).ReadCatalog(catalog, targetRid, library, groupsOptional: false);
+        new Reader(source).ReadPublishCatalog(catalog, targetRid, library);
 
     private sealed class Reader(string source)
     {
         internal PluginManifest ReadManifest(JsonElement value)
         {
+            CheckVersions(value);
             var rid = ReadRequiredString(value, "rid");
             var library = ReadRequiredString(value, "library");
 
@@ -50,12 +55,16 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
             return ReadCatalog(value, rid, library, groupsOptional: true);
         }
 
-        internal PluginManifest ReadCatalog(JsonElement value, string rid, string library, bool groupsOptional)
+        internal PluginManifest ReadPublishCatalog(JsonElement value, string rid, string library)
         {
-            var schemaVersion = ReadVersion(value, "schemaVersion");
-            var abiVersion = ReadVersion(value, "abiVersion");
+            CheckVersions(value);
+            return ReadCatalog(value, rid, library, groupsOptional: false);
+        }
+
+        private PluginManifest ReadCatalog(JsonElement value, string rid, string library, bool groupsOptional)
+        {
             var id = ReadRequiredString(value, "id");
-            var catalogId = ReadRequiredString(value, "catalogId");
+            var catalogId = ReadDigest(value, "catalogId");
 
             if (library is "." or ".." || library.AsSpan().IndexOfAny('/', '\\', ':') >= 0 ||
                 library.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -63,9 +72,44 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
                 throw Invalid($"'library' must be a file name in the manifest directory. Found '{library}'.");
             }
 
-            return new PluginManifest(schemaVersion, abiVersion, id, rid, library, catalogId,
+            var imports = ReadArray(value, "imports", item =>
+                new PluginImport(ReadRequiredString(item, "contractId"), ReadDigest(item, "fingerprint")));
+            var exports = ReadArray(value, "exports", ReadExport);
+            if (imports.DistinctBy(i => i.ContractId).Count() != imports.Length ||
+                exports.DistinctBy(e => e.ExportId).Count() != exports.Length ||
+                exports.DistinctBy(e => (e.ContractId, e.Key, e.Name)).Count() != exports.Length ||
+                exports.GroupBy(e => (e.ContractId, e.Key)).Any(g => g.Count() > 1 && g.Any(e => e.Name == null)))
+                throw Invalid("Duplicate or ambiguous service declaration.");
+
+            return new PluginManifest(2, 2, id, rid, library, catalogId,
                 ReadArray(value, "groups", ReadGroup, optional: groupsOptional),
-                ReadArray(value, "commands", ReadCommand));
+                ReadArray(value, "commands", ReadCommand), imports, exports);
+        }
+
+        private PluginExport ReadExport(JsonElement item)
+        {
+            var lifetime = ReadRequiredString(item, "lifetime");
+            if (lifetime is not ("singleton" or "scoped" or "transient"))
+                throw Invalid($"Unknown service export lifetime '{lifetime}'.");
+            return new(ReadRequiredString(item, "contractId"), ReadDigest(item, "fingerprint"), ReadDigest(item, "exportId"),
+                OptionalIdentity("key"), OptionalIdentity("name"), lifetime);
+
+            string? OptionalIdentity(string field)
+            {
+                var property = ReadProperty(item, field);
+                if (property.ValueKind == JsonValueKind.Null) return null;
+                if (property.ValueKind != JsonValueKind.String || property.GetString() is not { Length: > 0 } text)
+                    throw Invalid($"'{field}' must be null or a non-empty string.");
+                return text;
+            }
+        }
+
+        private string ReadDigest(JsonElement item, string field)
+        {
+            var digest = ReadRequiredString(item, field);
+            if (digest.Length != 64 || !digest.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f'))
+                throw Invalid($"'{field}' must be a lowercase SHA-256 digest.");
+            return digest;
         }
 
         private PluginGroup ReadGroup(JsonElement value) =>
@@ -109,15 +153,15 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
             return property.EnumerateArray().Select(read).ToArray();
         }
 
-        private int ReadVersion(JsonElement value, string field)
+        private void CheckVersions(JsonElement value)
         {
-            var property = ReadProperty(value, field);
-            if (property.ValueKind != JsonValueKind.Number || !property.TryGetInt32(out var version))
-                throw Invalid($"'{field}' must be an integer.");
-            if (version != 1)
-                throw Invalid($"Unsupported '{field}' value '{property.GetRawText()}'. Expected 1.");
-
-            return version;
+            var schema = ReadProperty(value, "schemaVersion");
+            var abi = ReadProperty(value, "abiVersion");
+            static bool Supported(JsonElement v) => v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) && n == 2;
+            static string Display(JsonElement v) => v.ValueKind == JsonValueKind.Undefined ? "(missing)" : v.GetRawText();
+            if (!Supported(schema) || !Supported(abi))
+                throw Invalid($"Unsupported schemaVersion={Display(schema)}, abiVersion={Display(abi)}. Expected schemaVersion=2, abiVersion=2. " +
+                    "Republish the host and plugin with matching SuperCli and SuperCli.PluginSdk packages.");
         }
 
         private bool ReadBoolean(JsonElement value, string field, bool optional = false)

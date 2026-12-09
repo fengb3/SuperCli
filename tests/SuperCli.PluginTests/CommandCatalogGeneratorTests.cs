@@ -99,7 +99,7 @@ public class CommandCatalogGeneratorTests
             }
             """;
         var assembly = new GeneratorFixture([Nested, Math, globals]).Emit();
-        Assert.DoesNotContain(assembly.GetCustomAttributes<AssemblyMetadataAttribute>(), a => a.Key == "SuperCli.PluginCatalog.v1");
+        Assert.DoesNotContain(assembly.GetCustomAttributes<AssemblyMetadataAttribute>(), a => a.Key == "SuperCli.PluginCatalog.v2");
         var factory = assembly.GetType("SuperCli.GeneratedCommandCatalog", true)!.GetMethod("CreateHostCatalog")!;
         var host = (HostCommandCatalog)factory.Invoke(null, null)!;
         Assert.Equal("测试工具", host.Description);
@@ -159,6 +159,38 @@ public class CommandCatalogGeneratorTests
             Assert.NotEqual(initial, Hash([Math, Nested], "Other"));
         }
         finally { CultureInfo.CurrentCulture = previous; }
+    }
+
+    [Fact]
+    public void ServiceOnlyCatalogFingerprintsDeclarationsAndPreservesNullNames()
+    {
+        const string source = """
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            public interface IClock { long Read(); }
+            public static class Registrations
+            {
+                public static void Configure(IServiceCollection s)
+                {
+                    s.ImportService<IClock>();
+                    s.ExportScoped<IClock>(_ => throw new System.Exception(), key: "pdf");
+                }
+            }
+            """;
+        JsonElement Catalog(string code) => Metadata(new GeneratorFixture([code], true).Emit());
+        var catalog = Catalog(source);
+        Assert.Empty(catalog.GetProperty("commands").EnumerateArray());
+        var import = Assert.Single(catalog.GetProperty("imports").EnumerateArray());
+        var export = Assert.Single(catalog.GetProperty("exports").EnumerateArray());
+        Assert.Equal(import.GetProperty("contractId").GetString(), export.GetProperty("contractId").GetString());
+        Assert.Equal(import.GetProperty("fingerprint").GetString(), export.GetProperty("fingerprint").GetString());
+        Assert.Equal("7294bfd6ed388c3856f400abaf3a7787784a36f5778086522f8316b518802003", export.GetProperty("exportId").GetString());
+        Assert.Equal("scoped", export.GetProperty("lifetime").GetString());
+        Assert.Equal("pdf", export.GetProperty("key").GetString());
+        Assert.Equal(JsonValueKind.Null, export.GetProperty("name").ValueKind);
+        foreach (var changed in new[] { source.Replace("Scoped", "Transient"), source.Replace("pdf", "PDF"),
+                     source.Replace("s.ImportService<IClock>();", ""), source.Replace("long Read", "int Read") })
+            Assert.NotEqual(catalog.GetProperty("catalogId").GetString(), Catalog(changed).GetProperty("catalogId").GetString());
     }
 
     [Theory]
@@ -287,5 +319,5 @@ public class CommandCatalogGeneratorTests
         { Arguments = ["calc", "average", "--x", "2", "--y", "4"], CommandDepth = 2, CommandName = "calc average" };
 
     private static JsonElement Metadata(Assembly assembly) => JsonSerializer.Deserialize<JsonElement>(
-        Assert.Single(assembly.GetCustomAttributes<AssemblyMetadataAttribute>(), a => a.Key == "SuperCli.PluginCatalog.v1").Value!);
+        Assert.Single(assembly.GetCustomAttributes<AssemblyMetadataAttribute>(), a => a.Key == "SuperCli.PluginCatalog.v2").Value!);
 }

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ServiceContracts/ServiceContracts.csproj" />
+    <PackageReference Include="SuperCli.PluginSdk" Version="$(SuperCliVersion)" />
+  </ItemGroup>
+</Project>

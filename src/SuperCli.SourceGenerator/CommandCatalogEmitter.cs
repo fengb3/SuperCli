@@ -21,17 +21,105 @@ internal static class CommandCatalogEmitter
     private static readonly DiagnosticDescriptor ReservedPath = new("SCGEN103", "Reserved plugin command path",
         "Plugin command '{0}' contains reserved framework segment '{1}'", "SuperCli", DiagnosticSeverity.Error, true);
 
-    // Each member's order is part of the v1 fingerprint. The manifest is the same document
+    // Each member's order is part of the v2 fingerprint. The manifest is the same document
     // with catalogId populated, and the SDK adds the RID and native file name at publish time.
     [DataContract]
     private sealed class Catalog
     {
-        [DataMember(Name = "schemaVersion", Order = 1)] public int SchemaVersion = 1;
-        [DataMember(Name = "abiVersion", Order = 2)] public int AbiVersion = 1;
+        [DataMember(Name = "schemaVersion", Order = 1)] public int SchemaVersion = 2;
+        [DataMember(Name = "abiVersion", Order = 2)] public int AbiVersion = 2;
         [DataMember(Name = "id", Order = 3)] public string Id = "";
         [DataMember(Name = "groups", Order = 4)] public Group[] Groups = [];
         [DataMember(Name = "commands", Order = 5)] public Leaf[] Commands = [];
-        [DataMember(Name = "catalogId", Order = 6, EmitDefaultValue = false)] public string? CatalogId;
+        [DataMember(Name = "imports", Order = 6)] public Import[] Imports = [];
+        [DataMember(Name = "exports", Order = 7)] public Export[] Exports = [];
+        [DataMember(Name = "catalogId", Order = 8, EmitDefaultValue = false)] public string? CatalogId;
+    }
+
+    [DataContract]
+    internal class Import
+    {
+        [DataMember(Name = "contractId", Order = 1)] public string ContractId = "";
+        [DataMember(Name = "fingerprint", Order = 2)] public string Fingerprint = "";
+        public string TypeName = "";
+        public string Adapter = "";
+        public int Slots;
+    }
+
+    [DataContract]
+    internal sealed class Export : Import
+    {
+        [DataMember(Name = "exportId", Order = 3)] public string ExportId = "";
+        [DataMember(Name = "key", Order = 4)] public string? Key;
+        [DataMember(Name = "name", Order = 5)] public string? Name;
+        [DataMember(Name = "lifetime", Order = 6)] public string Lifetime = "";
+    }
+
+    internal static (Import[] Imports, Export[] Exports) ProjectServices(ServiceRegistrationCatalog registrations,
+        SourceProductionContext context)
+    {
+        foreach (var diagnostic in registrations.Diagnostics) context.ReportDiagnostic(diagnostic);
+        var imports = new List<Import>();
+        var exports = new List<Export>();
+        foreach (var group in registrations.Imports.Concat(registrations.Exports).GroupBy(r => r.ContractId))
+        {
+            var model = ServiceContractModel.Create(group.First().Contract, context);
+            if (model == null) continue;
+            context.AddSource(model.GeneratedName + ".g.cs", Microsoft.CodeAnalysis.Text.SourceText.From(ServiceCodecEmitter.Emit(model), Encoding.UTF8));
+            var (assembly, token, metadataName) = group.Key;
+            var id = string.Join(":", new[] { assembly, token, metadataName }.Select(Uri.EscapeDataString));
+            var fingerprint = Hex(model.Hash);
+            var type = model.Contract.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var adapter = "global::SuperCli.Generated." + ServiceProxyEmitter.Name(model);
+            context.AddSource(ServiceProxyEmitter.Name(model) + ".g.cs", Microsoft.CodeAnalysis.Text.SourceText.From(
+                ServiceProxyEmitter.Emit(model, id, fingerprint), Encoding.UTF8));
+            foreach (var declaration in group)
+            {
+                if (declaration.Lifetime == null)
+                    imports.Add(new Import { ContractId = id, Fingerprint = fingerprint, TypeName = type, Adapter = adapter, Slots = model.Slots.Length });
+                else
+                    exports.Add(new Export { ContractId = id, Fingerprint = fingerprint, TypeName = type, Adapter = adapter,
+                        ExportId = ExportId(declaration), Key = declaration.Key, Name = declaration.Name,
+                        Lifetime = declaration.Lifetime.Value.ToString().ToLowerInvariant() });
+            }
+        }
+        return (imports.OrderBy(i => i.ContractId, StringComparer.Ordinal).ToArray(),
+            exports.OrderBy(e => e.ContractId, StringComparer.Ordinal).ThenBy(e => e.Key, StringComparer.Ordinal)
+                .ThenBy(e => e.Name, StringComparer.Ordinal).ToArray());
+    }
+
+    private static string Hex(byte[] bytes) =>
+        string.Concat(bytes.Select(b => b.ToString("x2", CultureInfo.InvariantCulture)));
+
+    private static string ExportId(ServiceRegistrationModel declaration)
+    {
+        using var buffer = new MemoryStream();
+        using var writer = new BinaryWriter(buffer, Encoding.UTF8, true);
+        ContractEncoding.WriteIdentity(writer, declaration.Contract);
+        foreach (var text in new[] { declaration.Key, declaration.Name })
+        {
+            writer.Write(text != null);
+            if (text != null) ContractEncoding.WriteString(writer, text);
+        }
+        using var hash = SHA256.Create();
+        return Hex(hash.ComputeHash(buffer.ToArray()));
+    }
+
+    internal static string EmitServices(string id, Import[] imports, Export[] exports)
+    {
+        var input = imports.Select(i => $"new(typeof({i.TypeName}), new({Literal(i.ContractId)}, {Literal(i.Fingerprint)}), {i.Adapter}.Create, {i.Slots})");
+        var output = exports.Select(e => $"new(typeof({e.TypeName}), new({Literal(e.ContractId)}, {Literal(e.Fingerprint)}, " +
+            $"{Literal(e.ExportId)}, {Literal(e.Key)}, {Literal(e.Name)}, {Literal(e.Lifetime)}), {e.Adapter}.Bind)");
+        return $$"""
+            // <auto-generated/>
+            #nullable enable
+            namespace SuperCli;
+            internal static class GeneratedServiceCatalog
+            {
+                internal static global::SuperCli.Plugins.PluginServiceCatalog Create() =>
+                    new({{Literal(id)}}, {{Elements(input)}}, {{Elements(output)}});
+            }
+            """;
     }
 
     [DataContract]
@@ -157,9 +245,11 @@ internal static class CommandCatalogEmitter
             """;
     }
 
-    internal static string EmitPlugin(IEnumerable<CommandClassModel> models, string id, SourceProductionContext context)
+    internal static string EmitPlugin(IEnumerable<CommandClassModel> models, string id, Import[] imports, Export[] exports, SourceProductionContext context)
     {
         var catalog = Project(models, id);
+        catalog.Imports = imports;
+        catalog.Exports = exports;
         var serializer = new DataContractJsonSerializer(typeof(Catalog));
         using var bytes = new MemoryStream();
         serializer.WriteObject(bytes, catalog);
@@ -170,7 +260,7 @@ internal static class CommandCatalogEmitter
 
         var source = new StringBuilder();
         source.AppendLine("// <auto-generated/>").AppendLine("#nullable enable");
-        source.AppendLine($"[assembly: global::System.Reflection.AssemblyMetadata(\"SuperCli.PluginCatalog.v1\", {Literal(Encoding.UTF8.GetString(bytes.ToArray()))})]");
+        source.AppendLine($"[assembly: global::System.Reflection.AssemblyMetadata(\"SuperCli.PluginCatalog.v2\", {Literal(Encoding.UTF8.GetString(bytes.ToArray()))})]");
         source.AppendLine("namespace SuperCli;");
         source.AppendLine("internal static class PluginCatalog").AppendLine("{");
         source.AppendLine($"    public const string Id = {Literal(id)};");

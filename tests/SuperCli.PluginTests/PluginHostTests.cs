@@ -82,8 +82,8 @@ public sealed class PluginHostTests : IDisposable
 
     private void WritePlugin(params string[] command)
     {
-        var manifest = new PluginManifest(1, 1, "Extra", RuntimeInformation.RuntimeIdentifier, "extra.dll", "test", [],
-            [new(command, "插件帮助", "", [])]);
+        var manifest = new PluginManifest(2, 2, "Extra", RuntimeInformation.RuntimeIdentifier, "extra.dll", new string('a', 64), [],
+            [new(command, "插件帮助", "", [])], [], []);
         File.WriteAllText(Path.Combine(directory.FullName, manifest.Library), "invalid native library");
         File.WriteAllText(Path.Combine(directory.FullName, "extra.supercli.json"),
             JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
@@ -190,6 +190,164 @@ public sealed class PluginHostTests : IDisposable
     }
 
     [Fact]
+    public async Task StaticCommandFlowsItsOwnScopedProviderAndChainAcrossAwait()
+    {
+        var assembly = new GeneratorFixture([Entry, """
+            using System;
+            using System.Threading.Tasks;
+            using SuperCli.Attributes;
+            [Command("scope")] public class Command(IServiceProvider provider)
+            {
+                public static Func<IServiceProvider, int> Check;
+                [Command("check")] public async Task<int> Run()
+                {
+                    await Task.Yield();
+                    return Check(provider);
+                }
+            }
+            """]).Emit();
+        var build = assembly.GetType("Sample.Entry")!.GetMethod("Build")!.CreateDelegate<Func<string?, Func<string[],Task<int>>>>();
+        var app = build(null);
+        var chainIds = new HashSet<ulong>();
+        assembly.GetType("Command")!.GetField("Check")!.SetValue(null, (Func<IServiceProvider, int>)(provider =>
+        {
+            var chain = Assert.IsType<PluginCallChain>(PluginCallChain.Current);
+            Assert.Same(provider, chain.Services);
+            Assert.True(chainIds.Add(chain.Id));
+            return 19;
+        }));
+        Assert.Equal(19, await app(["scope", "check"]));
+        Assert.Equal(19, await app(["scope", "check"]));
+        Assert.Null(PluginCallChain.Current);
+    }
+
+    public interface ILegacyCommandDependency { }
+
+    [Fact]
+    public async Task LegacyCommandTreeCanUseABuilderWithServiceDeclarations()
+    {
+        WritePlugin("extra", "run");
+        var builder = new CliApplicationBuilder().LoadPlugin(directory.FullName);
+        builder.Services.ImportService<ILegacyCommandDependency>();
+        builder.Services.ExportScoped<ILegacyCommandDependency>(_ => throw new Exception());
+        await using var tree = builder.CreatePluginTree(() => new HostCommandCatalog("", "", [], [], []));
+        Assert.Equal(CommandRouteKind.Plugin, tree!.Route(["extra", "run"]).Kind);
+    }
+
+    [Fact]
+    public void ReferencedInternalApplicationDoesNotHideStartupServiceDeclarations()
+    {
+        var auxiliary = new GeneratorFixture(["public class Auxiliary;"], assemblyName: "Auxiliary");
+        var startup = new GeneratorFixture(["""
+            using SuperCli;
+            public interface IWorker { void Run(); }
+            public static class Startup
+            {
+                public static void Create()
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    builder.Services.ImportService<IWorker>();
+                    builder.Build();
+                }
+            }
+            """], assemblyName: "Launcher", dependencies: [auxiliary.Compilation.ToMetadataReference()]);
+        startup.Emit().GetType("Startup")!.GetMethod("Create")!.CreateDelegate<Action>()();
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public async Task EmptyStartupWithServiceRegistrationsUsesReferencedCommandsAndItsOwnCatalog(bool direct, bool friend, bool validated)
+    {
+        var visibility = friend ? """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Launcher")]""" : "";
+        var library = new GeneratorFixture([Local, visibility], assemblyName: "CommandLibrary");
+        var options = "new Microsoft.Extensions.DependencyInjection.ServiceProviderOptions { ValidateScopes = true }";
+        var build = direct ? $"CliApplication.Build(builder{(validated ? ", " + options : "")})" : $"builder.Build({(validated ? options : "")})";
+        var startup = new GeneratorFixture([$$"""
+            using SuperCli;
+            public interface IWorker { void Run(); }
+            public static class Startup
+            {
+                public static System.Func<string[], System.Threading.Tasks.Task<int>> Create(bool register)
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    if (register) builder.Services.ImportService<IWorker>();
+                    return {{build}}.RunAsync;
+                }
+            }
+            """], assemblyName: "Launcher", dependencies: [library.Compilation.ToMetadataReference()]);
+        Assert.DoesNotContain(startup.Compilation.GetDiagnostics(), d =>
+            d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning &&
+            d.Location.SourceTree?.FilePath.EndsWith("StartupBuild.g.cs", StringComparison.Ordinal) == true);
+        var context = new AssemblyLoadContext("Startup service catalog", isCollectible: true);
+        try
+        {
+            library.Emit(context);
+            var create = startup.Emit(context).GetType("Startup")!.GetMethod("Create")!
+                .CreateDelegate<Func<bool, Func<string[], Task<int>>>>();
+            var first = create(true);
+            var missing = Assert.Throws<PluginConfigurationException>(() => create(false));
+            Assert.Contains("Launcher::IWorker", missing.Message);
+            Assert.Equal(7, await first(["calc", "number", "--x", "7"]));
+            Assert.Equal(8, await create(true)(["calc", "number", "--x", "8"]));
+        }
+        finally { context.Unload(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AliasedStartupBuildsUseEachReferencedFacadeAndItsExtension(bool sharedAlias)
+    {
+        const string friend = """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Launcher")]""";
+        var first = new GeneratorFixture([Local, friend], assemblyName: "CommandLibraryA");
+        var second = new GeneratorFixture([Local.Replace("=> x;", "=> x + 100;"), friend], assemblyName: "CommandLibraryB");
+        var startup = new GeneratorFixture(["""
+            extern alias cmdlib;
+            extern alias other;
+            public interface IWorker { void Run(); }
+            public static class Startup
+            {
+                public static async System.Threading.Tasks.Task<int[]> Run()
+                {
+                    string[] args = ["calc", "number", "--x", "7"];
+                    var a = cmdlib::SuperCli.CliApplication.CreateBuilder();
+                    var b = other::SuperCli.CliApplication.CreateBuilder();
+                    Register(a);
+                    Register(b);
+                    await using var first = cmdlib::SuperCli.CliApplication.Build(a);
+                    await using var second = other::SuperCli.CliApplication.Build(b);
+                    await using var third = cmdlib::SuperCli.CliApplicationBuilderExtensions.Build(a);
+                    await using var fourth = other::SuperCli.CliApplicationBuilderExtensions.Build(b);
+                    return [await first.RunAsync(args), await second.RunAsync(args),
+                        await third.RunAsync(args), await fourth.RunAsync(args)];
+                }
+                private static void Register(global::SuperCli.CliApplicationBuilder b) =>
+                    global::SuperCli.ServiceRegistration.ImportService<IWorker>(b.Services);
+            }
+            """], assemblyName: "Launcher", dependencies: [
+                first.Compilation.ToMetadataReference(aliases: sharedAlias ? ["shared", "cmdlib"] : ["cmdlib"]),
+                new GeneratorFixture(["public class Auxiliary;"], assemblyName: "HiddenFacade").Compilation.ToMetadataReference(aliases: ["cmdlib"]),
+                second.Compilation.ToMetadataReference(aliases: sharedAlias ? ["shared", "other"] : ["other"])]);
+        var context = new AssemblyLoadContext("Aliased command libraries", isCollectible: true);
+        try
+        {
+            first.Emit(context);
+            second.Emit(context);
+            var run = startup.Emit(context).GetType("Startup")!.GetMethod("Run")!.CreateDelegate<Func<Task<int[]>>>();
+            var results = await run();
+            Assert.Equal([7, 107, 7, 107], results);
+        }
+        finally { context.Unload(); }
+    }
+
+    [Fact]
     public void EmptyStartupCanStillUseAnOlderLibraryFactoryWithoutTheBuildBridge()
     {
         var library = new GeneratorFixture(["""
@@ -208,6 +366,80 @@ public sealed class PluginHostTests : IDisposable
             """], dependencies: [library.Compilation.ToMetadataReference()]);
         startup.Emit();
         Assert.DoesNotContain(startup.Compilation.GetDiagnostics(), d => d.Id == "CS0436");
+    }
+
+    [Fact]
+    public async Task ClosingAnApplicationWaitsForTheAdmittedCommandAndDisposesItsRootOnce()
+    {
+        var assembly = new GeneratorFixture(["""
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using SuperCli;
+            using SuperCli.Attributes;
+            public class Marker : IAsyncDisposable
+            {
+                public static int Disposals;
+                public async ValueTask DisposeAsync() { await Task.Yield(); Disposals++; }
+            }
+            [Command("gate")] public class Gate(Marker marker)
+            {
+                public static TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                public static TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                [Command("wait")] public async Task Wait()
+                {
+                    GC.KeepAlive(marker);
+                    Started.SetResult();
+                    await Release.Task;
+                }
+            }
+            public static class Entry
+            {
+                public static async Task<bool> Check(string path)
+                {
+                    var builder = CliApplication.CreateBuilder().LoadPlugin(path);
+                    builder.Services.AddSingleton<Marker>();
+                    var app = builder.Build();
+                    var run = app.RunAsync(["gate", "wait"]);
+                    await Gate.Started.Task;
+                    var close = app.DisposeAsync().AsTask();
+                    bool pending = !close.IsCompleted && Marker.Disposals == 0;
+                    Gate.Release.SetResult();
+                    await run;
+                    await close;
+                    await app.DisposeAsync();
+                    return pending && Marker.Disposals == 1;
+                }
+            }
+            """]).Emit();
+        var check = assembly.GetType("Entry")!.GetMethod("Check")!.CreateDelegate<Func<string, Task<bool>>>();
+        Assert.True(await check(directory.FullName).WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void BuildReportsSkippedAndRepeatedServiceDeclarations(int registrations)
+    {
+        var assembly = new GeneratorFixture(["""
+            using SuperCli;
+            public interface IClock { int Read(); }
+            public static class Host
+            {
+                public static void Build(int registrations)
+                {
+                    var builder = CliApplication.CreateBuilder();
+                    for (int i = 0; i < registrations; i++)
+                        builder.Services.ExportTransient<IClock>(_ => throw new System.Exception());
+                    builder.Build();
+                }
+            }
+            """], assemblyName: "LocalHost").Emit();
+        var build = assembly.GetType("Host")!.GetMethod("Build")!.CreateDelegate<Action<int>>();
+        var error = Assert.Throws<PluginConfigurationException>(() => build(registrations));
+        Assert.Contains("Provider 'LocalHost'", error.Message);
+        Assert.Contains("LocalHost::IClock", error.Message);
+        build(1);
     }
 
     [Fact]
@@ -393,6 +625,70 @@ public sealed class PluginHostTests : IDisposable
 [Collection("Published plugins")]
 public sealed class PackagedPluginHostTests(PublishedPluginFixture packages, NativeProbeFixture native) : IClassFixture<NativeProbeFixture>
 {
+    [Fact]
+    public async Task NativeStartupForwardsStaticAndFriendBuildCallsUsingPackageDefaults()
+    {
+        var project = packages.CreateProject("AbiProbe");
+        var lib = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(project)!, "Library")).FullName;
+        File.WriteAllText(Path.Combine(lib, "Library.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings>
+                <SuperCliInstallSkill>false</SuperCliInstallSkill>
+              </PropertyGroup>
+              <ItemGroup><PackageReference Include="SuperCli" Version="$(SuperCliVersion)"/></ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(lib, "Commands.cs"), """
+            using SuperCli.Attributes;
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("AbiProbe")]
+            [Command("local")] public class Commands
+            {
+                [Command("run")] public int Run() => 17;
+            }
+            """);
+        var startup = Path.Combine(project, "AbiProbe.csproj");
+        File.WriteAllText(startup, File.ReadAllText(startup).Replace("</Project>", """
+              <ItemGroup><ProjectReference Include="../Library/Library.csproj"/></ItemGroup>
+              <PropertyGroup>
+                <PublishAot>true</PublishAot><IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+                <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+                <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+              </PropertyGroup>
+            </Project>
+            """));
+        File.WriteAllText(Path.Combine(project, "Program.cs"), """
+            using SuperCli;
+            using SuperCli.Exceptions;
+            var builder = CliApplication.CreateBuilder();
+            builder.Services.ImportService<IClock>();
+            await using var first = CliApplication.Build(builder);
+            await using var second = builder.Build();
+            Console.WriteLine(await first.RunAsync(["local", "run"]));
+            Console.WriteLine(await second.RunAsync(["local", "run"]));
+            try { await using var skipped = CliApplication.Build(CliApplication.CreateBuilder()); }
+            catch (PluginConfigurationException ex) { Console.WriteLine(ex.Message); return 0; }
+            return 1;
+            public interface IClock { long Read(); }
+            """);
+        var output = Path.Combine(project, "out");
+        PublishedPluginFixture.DotNet(project, "publish", "-c", "Release", "-r", packages.Rid, "-o", output).EnsureSuccess();
+        var executable = Path.Combine(output, OperatingSystem.IsWindows() ? "AbiProbe.exe" : "AbiProbe");
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable)
+            { RedirectStandardOutput = true, UseShellExecute = false })!;
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+        catch (TimeoutException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+        var stdout = await stdoutTask;
+        Assert.Equal(0, process.ExitCode);
+        Assert.StartsWith("17\n17\nProvider 'AbiProbe'", stdout.ReplaceLineEndings("\n"));
+        Assert.Contains("AbiProbe::IClock", stdout);
+    }
+
     [Fact]
     public void PublicRunAsyncReturnsBeforeNativeCommandIsReleased()
     {

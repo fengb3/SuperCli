@@ -77,13 +77,15 @@ public static class CliApplicationBuilderEmitter
 
             namespace SuperCli;
 
-            {{(models.IsDefaultOrEmpty ? "internal" : "public")}} sealed class CliApplication
+            {{(models.IsDefaultOrEmpty ? "internal" : "public")}} sealed class CliApplication : global::System.IAsyncDisposable
             {
-                private readonly IServiceProvider _serviceProvider;
-                private readonly PluginCommandTree? _plugins;
+                private readonly PluginApplicationSession _session;
+                private IServiceProvider _serviceProvider => _session.Services;
+                private PluginCommandTree? _plugins => _session.Commands;
 
-                internal CliApplication(IServiceProvider services, PluginCommandTree? plugins)
-                    => (_serviceProvider, _plugins) = (services, plugins);
+                internal CliApplication(PluginApplicationSession session) => _session = session;
+                public ValueTask DisposeAsync() => _session.DisposeAsync();
+                public PluginServiceScope CreateAsyncScope() => _session.CreateAsyncScope();
 
                 public static CliApplicationBuilder CreateBuilder()
                 {
@@ -95,9 +97,20 @@ public static class CliApplicationBuilderEmitter
 
                 public static CliApplication Build(CliApplicationBuilder builder)
                     => CliApplicationBuilderExtensions.Build(builder);
+                public static CliApplication Build(CliApplicationBuilder builder, ServiceProviderOptions options)
+                    => CliApplicationBuilderExtensions.Build(builder, options);
+
+                [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+                public static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog startup) =>
+                    CliApplicationBuilderExtensions.Build(builder, GeneratedServiceCatalog.Create().WithStartup(startup));
+
+                [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+                public static CliApplication Build(CliApplicationBuilder builder, ServiceProviderOptions options, PluginServiceCatalog startup) =>
+                    CliApplicationBuilderExtensions.Build(builder, GeneratedServiceCatalog.Create().WithStartup(startup), options);
 
                 public async Task<int> RunAsync(string[] args)
                 {
+                    using var run = _session.EnterRun();
                     using var cts = new CancellationTokenSource();
                     ConsoleCancelEventHandler cancelHandler = (_, e) =>
                     {
@@ -109,19 +122,19 @@ public static class CliApplicationBuilderEmitter
                     {
                         if (_plugins != null)
                         {
-                            await using var invocation = _serviceProvider.CreateAsyncScope();
+                            await using var invocation = run.CreateAsyncScope();
                             var services = invocation.ServiceProvider;
                             var context = services.GetRequiredService<CommandExecuteContext>();
                             var remaining = OutputOptionsParser.ParseAndStrip(args, context, validateEach: true);
                             {{mergedParse}}
-                            return await _plugins.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
+                            return await run.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
                         }
                         else
                         {
                             var context = _serviceProvider.GetRequiredService<CommandExecuteContext>();
                             var remaining = OutputOptionsParser.ParseAndStrip(args, context);
                             {{staticParse}}
-                            using var scope = _serviceProvider.CreateScope();
+                            await using var scope = run.CreateAsyncScope();
                             return await CommandDispatcher.Dispatch(scope.ServiceProvider, remaining, cts.Token);
                         }
                     }
@@ -140,10 +153,17 @@ public static class CliApplicationBuilderEmitter
                         }
                         return 1;
                     }
-                    catch (global::SuperCli.Exceptions.ArgumentParseException ex)
+                    catch (global::System.Exception ex) when (
+                        ex is global::SuperCli.Exceptions.ArgumentParseException
+                            or global::SuperCli.Exceptions.PluginServiceException
+                            or global::SuperCli.Exceptions.PluginConfigurationException)
                     {
                         Console.Error.WriteLine(ex.Message);
                         return 1;
+                    }
+                    catch (global::System.OperationCanceledException) when (cts.IsCancellationRequested)
+                    {
+                        return 130;
                     }
                     finally
                     {
@@ -165,15 +185,14 @@ public static class CliApplicationBuilderEmitter
                     foreach (var singleton in RunServices.Keys) services.Add(singleton);
                 }
 
-                public static CliApplication Build(this CliApplicationBuilder builder)
-                {
-                    var tree = builder.CreatePluginTree(GeneratedCommandCatalog.CreateHostCatalog);
-                    if (tree == null) return new CliApplication(builder.Services.BuildServiceProvider(), null);
+                public static CliApplication Build(this CliApplicationBuilder builder) => Build(builder, GeneratedServiceCatalog.Create());
+                public static CliApplication Build(this CliApplicationBuilder builder, ServiceProviderOptions options) =>
+                    Build(builder, GeneratedServiceCatalog.Create(), options);
 
-                    IServiceCollection registrations = new ServiceCollection();
-                    foreach (var service in builder.Services)
-                        registrations.Add(RunServices.TryGetValue(service, out var scoped) ? scoped : service);
-                    return new CliApplication(registrations.BuildServiceProvider(), tree);
+                internal static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog catalog, ServiceProviderOptions? options = null)
+                {
+                    return new CliApplication(builder.BuildPluginSession(GeneratedCommandCatalog.CreateHostCatalog,
+                        catalog, service => RunServices.TryGetValue(service, out var scoped) ? scoped : service, options));
                 }
             }
             """;

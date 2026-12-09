@@ -9,7 +9,7 @@ namespace SuperCli.PluginSdk;
 
 public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
 {
-    private const string CatalogKey = "SuperCli.PluginCatalog.v1";
+    private const string CatalogKey = "SuperCli.PluginCatalog.v2";
 
     [Required] public string ManagedAssembly { get; set; } = "";
     [Required] public string RuntimeIdentifier { get; set; } = "";
@@ -61,9 +61,9 @@ public sealed class WritePluginManifest : Microsoft.Build.Utilities.Task
             var reason = error switch
             {
                 InvalidDataException => error.Message,
-                PluginConfigurationException => $"Invalid v1 plugin catalog. {error.Message}",
+                PluginConfigurationException => $"Invalid v2 plugin catalog. {error.Message}",
                 JsonException => "Invalid plugin catalog JSON.",
-                ArgumentException or InvalidOperationException => "Invalid v1 plugin catalog.",
+                ArgumentException or InvalidOperationException => "Invalid v2 plugin catalog.",
                 BadImageFormatException => "Invalid managed assembly metadata.",
                 UnauthorizedAccessException => "Access to the assembly or publish directory was denied.",
                 _ => $"Could not read the assembly or write to '{PublishDirectory}'."

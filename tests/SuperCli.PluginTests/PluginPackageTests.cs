@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -13,6 +14,61 @@ namespace SuperCli.PluginTests;
 [Collection("Published plugins")]
 public sealed class PluginPackageTests(PublishedPluginFixture fixture)
 {
+    [Theory]
+    [InlineData("WINDOWS", true)]
+    [InlineData("LINUX", true)]
+    [InlineData("OSX", false)]
+    [InlineData("FREEBSD", false)]
+    public void ModuleVisibilityUsesSupportedPlatforms(string platform, bool expected)
+    {
+        var target = OSPlatform.Create(platform);
+        Assert.Equal(expected, FixtureWorker.ModuleVisibility.Supports(os => os == target));
+    }
+
+    [Fact]
+    public void PackagedServiceConsumersProcessTwoJobsAfterInstallation()
+    {
+        var worker = fixture.CreateProject("WorkerHost");
+        var output = Path.Combine(worker, "out");
+        DotNet(worker, "publish", "-c", "Release", "-r", fixture.Rid, "--self-contained", "false",
+            "-p:PublishAot=false", "-p:JsonSerializerIsReflectionEnabledByDefault=false", "-o", output).EnsureSuccess();
+        var plugins = Directory.CreateDirectory(Path.Combine(output, "plugins")).FullName;
+        void Run(string scenario)
+        {
+            var result = DotNet(worker, Path.Combine(output, "WorkerHost.dll"), scenario);
+            result.EnsureSuccess();
+            Assert.Contains($"PASS {scenario}", result.Stdout);
+            Assert.Contains(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()
+                ? "module-enumeration=observed"
+                : "module-enumeration=unsupported", result.Stdout);
+        }
+        Run("empty");
+        fixture.VerifyRestoredCandidates(worker, "SuperCli");
+        var binaries = new[] { Path.Combine(output, OperatingSystem.IsWindows() ? "WorkerHost.exe" : "WorkerHost"),
+            Path.Combine(output, "WorkerHost.dll") };
+        var before = fixture.Snapshot("host-only", binaries);
+        foreach (string name in new[] { "ExporterA", "ExporterB" })
+        {
+            var project = fixture.CreateProject(name);
+            var publish = Path.Combine(project, "native-output");
+            var install = Directory.CreateDirectory(Path.Combine(plugins, name)).FullName;
+            DotNet(project, "publish", "-c", "Release", "-r", fixture.Rid, "-o", publish,
+                "-p:EnableAotAnalyzer=true", "-p:EnableTrimAnalyzer=true", "-p:PublishTrimmed=true",
+                "-p:ILLinkTreatWarningsAsErrors=true", "-p:IlcTreatWarningsAsErrors=true",
+                "-p:JsonSerializerIsReflectionEnabledByDefault=false").EnsureSuccess();
+            fixture.VerifyRestoredCandidates(project, "SuperCli", "SuperCli.PluginSdk");
+            var manifestName = name + ".supercli.json";
+            using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(publish, manifestName)));
+            var library = manifest.RootElement.GetProperty("library").GetString()!;
+            foreach (var file in new[] { manifestName, library })
+                File.Copy(Path.Combine(publish, file), Path.Combine(install, file));
+            Assert.Equal(name == "ExporterA" ? 0 : 1, manifest.RootElement.GetProperty("commands").GetArrayLength());
+            Run(name == "ExporterA" ? "one" : "jobs");
+        }
+        Run("scope-drain");
+        Assert.Equal(before, fixture.Snapshot("installed", binaries));
+    }
+
     [Fact]
     public void IndependentPackagePublishesPairedManifestAndNativeExport()
     {
@@ -27,6 +83,10 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
             var root = doc.RootElement;
             Assert.Equal(id.Length > 0 ? id : "MathExtras", root.GetProperty("id").GetString());
             Assert.Equal(fixture.Rid, root.GetProperty("rid").GetString());
+            Assert.Equal(2, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(2, root.GetProperty("abiVersion").GetInt32());
+            Assert.Empty(root.GetProperty("imports").EnumerateArray());
+            Assert.Empty(root.GetProperty("exports").EnumerateArray());
             var library = Path.Combine(publish, root.GetProperty("library").GetString()!);
             Assert.True(File.Exists(library));
             Assert.Equal("MathExtras", Path.GetFileNameWithoutExtension(library));
@@ -49,12 +109,29 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
                     var length = name.IndexOf(0);
                     exported.Add(name.ReadUTF8(length));
                 }
-                Assert.Contains("supercli_execute_v1", exported);
+                Assert.Equal(["supercli_connect_v2"], exported.Where(n => n.StartsWith("supercli_", StringComparison.Ordinal)));
             }
             var catalogId = root.GetProperty("catalogId").GetString()!;
             var managed = Path.Combine(project, "obj", "Release", "net10.0", fixture.Rid, "MathExtras.dll");
             using var pe = new PEReader(File.OpenRead(managed));
             var metadata = pe.GetMetadataReader();
+            var catalogs = new List<string>();
+            foreach (var attributeHandle in metadata.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                var attribute = metadata.GetCustomAttribute(attributeHandle);
+                if (attribute.Constructor.Kind != HandleKind.MemberReference) continue;
+                var constructor = metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+                if (constructor.Parent.Kind != HandleKind.TypeReference) continue;
+                var parent = metadata.GetTypeReference((TypeReferenceHandle)constructor.Parent);
+                if (metadata.GetString(parent.Name) != "AssemblyMetadataAttribute") continue;
+                var value = metadata.GetBlobReader(attribute.Value);
+                Assert.Equal(1, value.ReadUInt16());
+                if (value.ReadSerializedString() == "SuperCli.PluginCatalog.v2")
+                    catalogs.Add(value.ReadSerializedString()!);
+            }
+            using var compiled = JsonDocument.Parse(Assert.Single(catalogs));
+            foreach (var property in compiled.RootElement.EnumerateObject())
+                Assert.True(JsonElement.DeepEquals(property.Value, root.GetProperty(property.Name)), property.Name);
             var type = metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
                 .Single(t => metadata.GetString(t.Name) == "PluginCatalog");
             var field = type.GetFields().Select(metadata.GetFieldDefinition)
@@ -84,24 +161,26 @@ public sealed class PluginPackageTests(PublishedPluginFixture fixture)
         var project = fixture.CreateProject();
         var csproj = Path.Combine(project, "MathExtras.csproj");
         File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("<PublishAot>true</PublishAot>", ""));
-        var result = DotNet(project, "publish", "-c", "Release", "-r", fixture.Rid);
+        // An unrelated consumer's restored runtime pack must not mask the SDK diagnostic.
+        var result = DotNet(project, "publish", "-c", "Release", "-r", fixture.Rid,
+            "-p:RestorePackagesPath=" + Path.Combine(fixture.Root, "cold-cache"));
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("Set PublishAot to true in the plugin project", result.Stdout + result.Stderr);
     }
 
     [Theory]
-    [InlineData(null, "Missing 'SuperCli.PluginCatalog.v1' assembly metadata")]
+    [InlineData(null, "Missing 'SuperCli.PluginCatalog.v2' assembly metadata")]
     [InlineData("{broken", "Invalid plugin catalog JSON")]
-    [InlineData("{}", "Invalid v1 plugin catalog")]
-    [InlineData("""{"id":"safe","catalogId":"constant","schemaVersion":1,"abiVersion":1,"commands":[{}],"groups":[]}""", "'path' must be an array")]
-    [InlineData("""{"id":"safe","catalogId":"constant","schemaVersion":1,"schemaVersion":1,"abiVersion":1,"commands":[],"groups":[]}""", "Invalid plugin catalog JSON")]
-    [InlineData("""{"id":"safe","catalogId":"constant","schemaVersion":1,"abiVersion":1,"commands":[],"groups":[]}""", null)]
+    [InlineData("{}", "Invalid v2 plugin catalog")]
+    [InlineData("""{"id":"safe","catalogId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","schemaVersion":2,"abiVersion":2,"commands":[{}],"groups":[],"imports":[],"exports":[]}""", "'path' must be an array")]
+    [InlineData("""{"id":"safe","catalogId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","schemaVersion":2,"schemaVersion":2,"abiVersion":2,"commands":[],"groups":[],"imports":[],"exports":[]}""", "Invalid plugin catalog JSON")]
+    [InlineData("""{"id":"safe","catalogId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","schemaVersion":2,"abiVersion":2,"commands":[],"groups":[],"imports":[],"exports":[]}""", null)]
     public void ManifestTaskReadsOnlyPeMetadata(string? json, string? expectedError)
     {
         var project = fixture.CreateProject();
         var managed = Path.Combine(project, "Metadata.dll");
         var attribute = json == null ? "" :
-            $"[assembly: System.Reflection.AssemblyMetadata(\"SuperCli.PluginCatalog.v1\", {SymbolDisplay.FormatLiteral(json, true)})]";
+            $"[assembly: System.Reflection.AssemblyMetadata(\"SuperCli.PluginCatalog.v2\", {SymbolDisplay.FormatLiteral(json, true)})]";
         var source = attribute + """
 
             static class Module

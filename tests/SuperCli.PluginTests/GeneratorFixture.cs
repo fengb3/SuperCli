@@ -14,20 +14,25 @@ internal sealed class GeneratorFixture
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
         .Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
+    // Match the opt-in supplied by the packed SuperCli.targets, using the 4.11 feature spelling.
+    private static readonly CSharpParseOptions ParseOptions = CSharpParseOptions.Default.WithFeatures(
+        [new KeyValuePair<string, string>("InterceptorsPreviewNamespaces", "SuperCli.Generated.Startup")]);
+
     public Compilation Compilation { get; }
+    public Compilation WithSource(string source) => Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(source, ParseOptions));
     public ImmutableArray<Diagnostic> Diagnostics { get; }
 
     public GeneratorFixture(string[] sources, bool plugin = false, string? id = null, string version = "2.3",
-        string assemblyName = "MathExtras", params MetadataReference[] dependencies)
+        string assemblyName = "MathExtras", bool allowUnsafe = true, params MetadataReference[] dependencies)
     {
         var options = new Dictionary<string, string> { ["build_property.Version"] = version };
         if (plugin) options["build_property.SuperCliPluginMode"] = "true";
         if (id != null) options["build_property.SuperCliPluginId"] = id;
-        var trees = sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, path: $"Commands{i}.cs"));
+        var trees = sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, options: ParseOptions, path: $"Commands{i}.cs"));
         var input = CSharpCompilation.Create(assemblyName, trees, References.Concat(dependencies),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: plugin));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new CommandGenerator().AsSourceGenerator()],
-            optionsProvider: new OptionsProvider(options));
+            parseOptions: ParseOptions, optionsProvider: new OptionsProvider(options));
         driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
         Compilation = output;
         Diagnostics = diagnostics;
@@ -38,7 +43,7 @@ internal sealed class GeneratorFixture
         using var stream = new MemoryStream();
         var result = Compilation.Emit(stream);
         var errors = Diagnostics.Concat(result.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error);
-        Assert.Equal("", string.Join(Environment.NewLine, errors));
+        Assert.True(result.Success && !errors.Any(), string.Join(Environment.NewLine, errors));
         if (context == null) return Assembly.Load(stream.ToArray());
         stream.Position = 0;
         return context.LoadFromStream(stream);
