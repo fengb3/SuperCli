@@ -288,8 +288,8 @@ Ctrl+C console test.
 
 #### Upgrading existing hosts and plugins to service ABI v2
 
-1. Choose matching `SuperCli` (host) and `SuperCli.PluginSdk` (each plugin)
-   packages from your feed that implement schema and ABI v2. The acceptance
+1. Upgrade the host to `SuperCli` 0.2.2 and each plugin to `SuperCli.PluginSdk`
+   0.2.2. This is the first release with plugin ABI v2. The acceptance
    script builds these packages locally with a unique prerelease version.
 2. Reference the same public contract library on each side. Import contracts
    with `ImportService<T>()` and export existing DI registrations using
