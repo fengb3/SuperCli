@@ -302,6 +302,8 @@ Ctrl+C console test.
    same publish output together with any native dependencies, then restart.
    Subsequent compatible plugin installations use the existing host binaries.
 
+Run the [bidirectional service demo](demo/README.md#call-a-plugin-service-and-receive-a-host-callback)
+to call a plugin from a host command and see the plugin read a value from the host.
 The [DI guide](skill/supercli/references/di.md) shows a commandless queue loop,
 keyed imports, disposal and plugin logging. The [worker](tests/PluginFixtures/WorkerHost/Program.cs)
 and [service-only plugin](tests/PluginFixtures/ExporterA/Services.cs) run against

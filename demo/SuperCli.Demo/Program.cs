@@ -1,6 +1,8 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using System.Text;
 using SuperCli;
+using SuperCli.Demo;
+using SuperCli.Demo.Contracts;
 
 [assembly: CliDescription("SuperCli Demo — a sample CLI application showcasing all SuperCli features")]
 
@@ -16,13 +18,15 @@ if (Console.IsErrorRedirected)
 }
 
 var builder = CliApplication.CreateBuilder();
+builder.Services.ExportSingleton<IHostInfo>(_ => new HostInfo());
+builder.Services.ImportService<IPluginGreeting>();
 var pluginDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
 if (Directory.Exists(pluginDirectory))
 {
     builder.LoadPlugin(pluginDirectory);
 }
 
-var app = builder.Build();
+await using var app = builder.Build();
 return await app.RunAsync(args);
 
 public class LoggingFilter : ICommandFilter
