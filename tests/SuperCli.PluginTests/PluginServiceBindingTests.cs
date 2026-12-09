@@ -424,19 +424,18 @@ public sealed class PluginServiceBindingTests
         var run = setup.GetMethod("Run")!.CreateDelegate<Func<PluginApplicationSession, string[], Task<int>>>();
         await using var app = Build(host, module);
         await using var scope = app.CreateAsyncScope();
-        Task<int>? nested = null;
+        int? nestedExitCode = null;
         setup.GetField("OnBind")!.SetValue(null, (Action)(() =>
         {
-            nested = run(app, ["mixed", "run"]);
-            nested.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+            nestedExitCode = run(app, ["mixed", "run"]).WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
         }));
-        try
-        {
-            var proxy = scope.ServiceProvider.GetRequiredService<IBindingProbe>();
-            Assert.Equal("outer/host", proxy.Echo("outer"));
-            Assert.Equal(29, await nested!);
-        }
-        finally { if (nested != null) await nested.WaitAsync(TimeSpan.FromSeconds(5)); }
+        var proxy = scope.ServiceProvider.GetRequiredService<IBindingProbe>();
+        // The synchronous resolver joins RunAsync. Leave the test runner's synchronization context
+        // available to run continuations while the dedicated caller waits for the binding result.
+        var outer = await Task.Factory.StartNew(() => proxy.Echo("outer"), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.Equal("outer/host", outer);
+        Assert.Equal(29, nestedExitCode);
     }
 
     private sealed class CommandFrameProbe() : PluginEndpoint("ordinary", new object(), [])
