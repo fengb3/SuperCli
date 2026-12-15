@@ -378,4 +378,4 @@ re-install required.
 
 ## License
 
-MIT
+[MIT](LICENSE)
