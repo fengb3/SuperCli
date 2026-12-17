@@ -48,13 +48,34 @@ internal partial class CalcCommand
 
 ### 3. Bootstrap and run
 
+Use the builder to register dependencies, load plugins, enable cooperative Ctrl+C
+handling for every command or reuse an application.
+
 ```csharp
 using SuperCli;
 
 var builder = CliApplication.CreateBuilder();
-var app = builder.Build();
-return app.Run(args);
+await using var app = builder.Build();
+return await app.RunAsync(args);
 ```
+
+For a single invocation with the default configuration, the source generator
+also provides a one-shot entry point (available in this checkout after 0.2.3).
+
+```csharp
+using SuperCli;
+
+return await CliApplication.RunOnceAsync(args);
+```
+
+For simple synchronous `int` or `void` commands, generated C# binds the arguments and calls
+the method directly. That path skips container creation and the Ctrl+C handler.
+It requires a stateless command class with an implicit constructor and no filters,
+framework parameters or disposal requirements. Global options and declared
+plugin services disable direct calls for the application.
+
+Help, `--output`, `--`, invalid inputs and commands that need the host go through
+the normal dispatch pipeline. The framework never retries a command after it starts.
 
 ### 4. Execute
 

@@ -15,6 +15,9 @@ public static class ProbeHost
 
     public static async Task<int> Main(string[] args)
     {
+#if PROBE_RUN_ONCE
+        if (args is not ["injected", ..]) return await CliApplication.RunOnceAsync(args);
+#endif
         await using var app = Build(args is ["injected", ..] ? ServiceLifetime.Scoped : null);
         return await app.RunAsync(args);
     }
@@ -29,6 +32,10 @@ internal sealed class ProbeCommands
     [Command("run")]
     public int Run(string str, int number, bool flag) =>
         str == "hello world" && number == 13 && flag ? 7 : 3;
+
+    [Command("equal")]
+    public int Equal(string text, int size, bool flag) =>
+        text == "hello world" && size == 13 && flag ? 7 : 3;
 
     [Command("filtered"), CommandFilter<ProbeFilter>]
     public int Filtered(string str, int number, bool flag) =>

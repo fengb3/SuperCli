@@ -146,6 +146,7 @@ public sealed class ParameterModel
 /// </summary>
 public sealed class CommandMethodModel
 {
+    internal bool CanRunDirectly { get; set; }
     public string Signature { get; set; } = "";
     /// <summary>
     /// 命令方法签名编码后的标识符，共享于生成的参数、过滤器和分发管线。

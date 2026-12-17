@@ -41,7 +41,7 @@ Every method parameter becomes a CLI option in `--kebab-case`, so `int x` → `-
 using SuperCli;
 
 var builder = CliApplication.CreateBuilder();
-var app = builder.Build();
+await using var app = builder.Build();
 return await app.RunAsync(args);
 ```
 
@@ -49,6 +49,12 @@ return await app.RunAsync(args);
 filter, `[GlobalOptions]`, and `IOutputFormatter` into the DI container. `RunAsync(args)` returns
 `Task<int>` (the process exit code), so `return await app.RunAsync(args);` from top-level statements
 sets the exit code.
+
+For a single invocation with the default configuration, use
+`return await CliApplication.RunOnceAsync(args);`. The generated entry point can
+call a simple synchronous command directly and skips Ctrl+C subscription on that
+path. Other commands use a temporary application that is disposed after the call.
+Keep the builder when you need custom services, plugin loading or application reuse.
 
 ## 4. Execute
 

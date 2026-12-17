@@ -7,6 +7,7 @@
     <IsPackable>false</IsPackable>
     <!-- Keep PublishAot local to the executable. The analyzer targets netstandard2.0. -->
     <PublishAot Condition="'$(ProbeAot)' == 'true'">true</PublishAot>
+    <DefineConstants Condition="'$(ProbeRunOnce)' == 'true'">$(DefineConstants);PROBE_RUN_ONCE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SuperCli/SuperCli.csproj" />

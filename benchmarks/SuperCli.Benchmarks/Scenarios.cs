@@ -35,5 +35,6 @@ internal sealed record Invocation(string[] Args, int Expected, ServiceLifetime? 
             input.Check(await app.RunAsync(input.Args));
             Console.WriteLine($"PASS {scenario}");
         }
+        await RunOnceBenchmarks.VerifyAsync();
     }
 }

@@ -24,7 +24,7 @@ in your project:
 
 | File | What it contains |
 | --- | --- |
-| `CliApplication.g.cs` | `CreateBuilder()` (DI registration) and `RunAsync()` (option parsing, dispatch, Ctrl+C, exit codes) |
+| `CliApplication.g.cs` | `RunOnceAsync()` for one default invocation, `CreateBuilder()` for DI registration, and `RunAsync()` for the configured application |
 | `CommandDispatch.g.cs` | The routing prefix tree → nested `switch` |
 | `CommandExtensions.g.cs` | Per-command arg binding + method invocation |
 | `CommandArgs.g.cs` | Per-command args records + the `ParseArgsFilter` |
@@ -41,7 +41,16 @@ codes are mapped. Reading `CommandArgs.g.cs` shows how a specific command's opti
 If the generator DLL gets locked by `CSharpLanguageServer` during a build (the IDE holding it
 open), kill that process and retry the build.
 
-## Filter pipeline order (recap)
+## Direct calls and the filter pipeline
+
+`RunOnceAsync` can invoke eligible synchronous methods on stateless command
+classes with an implicit constructor. The direct path shares the generated
+argument binder with the full host and passes local variables to the method.
+Calls requiring filters, framework parameters, disposal, global options or
+declared plugin services use the full host. Only the direct path skips Ctrl+C
+subscription.
+
+The full host runs these stages in order.
 
 ```
 Class-level filters  →  Method-level filters  →  ParseArgsFilter  →  Command method

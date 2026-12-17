@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Fengb3.EasyCodeBuilder.Csharp;
 using Fengb3.EasyCodeBuilder.Csharp.OptionConfigurations;
@@ -35,6 +36,7 @@ public static class CommandDispatchEmitter
         /// 分支节点此值为 null。
         /// </summary>
         public string? SanitizedMethodId { get; set; }
+        public bool CanRunDirectly { get; set; }
 
         /// <summary>若为叶子节点，存储完整命令名称，例如 "calc add"。</summary>
         public string FullCommandName { get; set; } = "";
@@ -46,7 +48,7 @@ public static class CommandDispatchEmitter
     /// <summary>
     /// 从所有命令类模型生成 dispatch 静态方法源码。
     /// </summary>
-    public static string EmitDispatchRunner(ImmutableArray<CommandClassModel?> models, string version)
+    public static string EmitDispatchRunner(ImmutableArray<CommandClassModel?> models, string version, bool allowDirect = false)
     {
         var root = BuildDispatchTree(models);
 
@@ -70,6 +72,7 @@ public static class CommandDispatchEmitter
 
                 // 入口 Dispatch 方法
                 cls.Method(m => EmitDispatchEntryMethod(m, root, version));
+                cls.Method(m => EmitDirectDispatch(m, root, allowDirect));
 
                 // 递归生成每层路由方法
                 foreach (var child in root.Children.Values)
@@ -119,12 +122,51 @@ public static class CommandDispatchEmitter
                     current = child;
                 }
 
+                current.CanRunDirectly = current.SanitizedMethodId == null && method.CanRunDirectly;
                 current.SanitizedMethodId = sanitizedId;
                 current.FullCommandName = fullCommandPath;
             }
         }
 
         return root;
+    }
+
+    private static IEnumerable<DispatchNode> DirectLeaves(DispatchNode node)
+    {
+        if (node.SanitizedMethodId != null)
+        {
+            if (node.CanRunDirectly && node.Children.Count == 0) yield return node;
+            yield break;
+        }
+        foreach (var child in node.Children.Values)
+            foreach (var leaf in DirectLeaves(child)) yield return leaf;
+    }
+
+    private static void EmitDirectDispatch(MethodOption m, DispatchNode root, bool allowDirect)
+    {
+        m.WithName("TryRunDirect").WithReturnType("int?").WithParameters("string[] args")
+            .WithKeyword("internal").WithKeyword("static");
+        var leaves = allowDirect ? DirectLeaves(root).ToArray() : [];
+        if (leaves.Length == 0)
+        {
+            m.AppendLine("return null;");
+            return;
+        }
+
+        // The full host scans framework options even in value positions. Leave all
+        // separator handling (including a literal "--" command segment) to that host.
+        m.AppendLine("if (args.Length == 0 || args[0] == \"--version\") return null;");
+        m.AppendLine("foreach (var token in args)");
+        m.AppendLine("    if (token is \"--\" or \"--output\" or \"--help\" or \"-h\" or \"-?\") return null;");
+        m.AppendLine("return args switch");
+        m.AppendLine("{");
+        foreach (var leaf in leaves)
+        {
+            var path = leaf.FullCommandName.Split(' ').Select(s => SymbolDisplay.FormatLiteral(s, true));
+            m.AppendLine($"    [{string.Join(", ", path)}, ..] => ParseArgsFilter__{leaf.SanitizedMethodId}.TryInvoke(args.AsSpan({leaf.Depth + 1})),");
+        }
+        m.AppendLine("    _ => null");
+        m.AppendLine("};");
     }
 
     /// <summary>

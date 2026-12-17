@@ -162,9 +162,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
             }
         });
 
+        // A one-shot call must not bypass global option initialization or validation
+        // of the compiled host service catalog. Native plugins always use the host.
+        var allowDirect = allGlobalOptionsClasses.Combine(serviceRegistrations).Combine(pluginSettings)
+            .Select(static (input, _) => !input.Right.Enabled && input.Left.Left.IsDefaultOrEmpty &&
+                input.Left.Right.Imports.IsDefaultOrEmpty && input.Left.Right.Exports.IsDefaultOrEmpty);
+
         // 为所有命令方法生成 Args 类和 ParseArgsFilter
-        context.RegisterSourceOutput(allCommandClasses, (spc, models) =>
+        context.RegisterSourceOutput(allCommandClasses.Combine(allowDirect), (spc, input) =>
         {
+            var (models, direct) = input;
             var seenTypes = new HashSet<string>();
             var deduplicated = models
                 .Where(m => m is not null && seenTypes.Add(m.ContainingType))
@@ -172,7 +179,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
-                var source = CommandArgsEmitter.EmitAllArgsAndParseFilters(deduplicated);
+                var source = CommandArgsEmitter.EmitAllArgsAndParseFilters(deduplicated, direct);
                 spc.AddSource("CommandArgs.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
@@ -208,11 +215,11 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         // 为所有命令生成路由分发方法
         context.RegisterSourceOutput(
-            allCommandClasses.Combine(versionProvider).Combine(pluginSettings),
+            allCommandClasses.Combine(versionProvider).Combine(allowDirect).Combine(pluginSettings),
             (spc, pair) =>
         {
             if (pair.Right.Enabled) return;
-            var (models, version) = pair.Left;
+            var ((models, version), direct) = pair.Left;
 
             var seenTypes = new HashSet<string>();
             var deduplicated = models
@@ -221,7 +228,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
-                var source = CommandDispatchEmitter.EmitDispatchRunner(deduplicated, version);
+                var source = CommandDispatchEmitter.EmitDispatchRunner(deduplicated, version, direct);
                 spc.AddSource("CommandDispatch.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
@@ -477,6 +484,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         // 收集类级 [CommandFilter] 的泛型参数
         CollectFilterTypes(typeSymbol.GetAttributes(), model.ClassFilters, FullyQualifiedFormat);
+        var plainClass = model.ClassFilters.Count == 0 && HasTrivialActivation(typeSymbol);
 
         // Iterate methods, find those with [Command]
         foreach (var member in typeSymbol.GetMembers())
@@ -591,6 +599,10 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 });
             }
 
+            methodModel.CanRunDirectly = plainClass && !method.IsAsync && !method.IsStatic &&
+                (method.ReturnsVoid || method.ReturnType.SpecialType == SpecialType.System_Int32) &&
+                methodModel.Filters.Count == 0 && methodModel.Parameters.All(p => !p.IsExcluded &&
+                    (p.SpecialType == SpecialType.System_String || CommandArgsEmitter.ParseType(p.SpecialType) != null));
             model.Methods.Add(methodModel);
         }
 
@@ -599,6 +611,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         return model;
     }
+
+    // Keep constructor side effects, injected services and resource ownership in DI.
+    private static bool HasTrivialActivation(INamedTypeSymbol type) =>
+        !type.IsAbstract && type.BaseType?.SpecialType == SpecialType.System_Object &&
+        type.InstanceConstructors.Length == 1 && type.InstanceConstructors[0] is
+            { IsImplicitlyDeclared: true, DeclaredAccessibility: Accessibility.Public, Parameters.Length: 0 } &&
+        !type.AllInterfaces.Any(i => i.SpecialType == SpecialType.System_IDisposable ||
+            i.ToDisplayString(FullyQualifiedFormat) == "System.IAsyncDisposable") &&
+        !type.GetMembers().Any(m => m is IFieldSymbol { IsStatic: false } or IEventSymbol { IsStatic: false }
+            or IPropertySymbol { IsRequired: true } or IMethodSymbol { MethodKind: MethodKind.Destructor or MethodKind.StaticConstructor });
 
     private static string BuildFullCommandPath(INamedTypeSymbol typeSymbol, string classCommandName, SymbolDisplayFormat format)
     {

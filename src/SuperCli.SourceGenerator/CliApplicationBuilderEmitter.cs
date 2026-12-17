@@ -100,6 +100,23 @@ public static class CliApplicationBuilderEmitter
                 public static CliApplication Build(CliApplicationBuilder builder, ServiceProviderOptions options, PluginServiceCatalog startup) =>
                     CliApplicationBuilderExtensions.Build(builder, GeneratedServiceCatalog.Create().WithStartup(startup), options);
 
+                /// <summary>Runs a command once using the default configuration. Plain synchronous
+                /// commands may run directly without a service provider or Ctrl+C handler.</summary>
+                public static async global::System.Threading.Tasks.ValueTask<int> RunOnceAsync(string[] args)
+                {
+                    try
+                    {
+                        if (CommandDispatcher.TryRunDirect(args) is int code) return code;
+                    }
+                    catch (global::System.Exception ex) when (IsCommandError(ex))
+                    {
+                        return ReportCommandError(ex);
+                    }
+
+                    await using var app = Build(CreateBuilder());
+                    return await app.RunAsync(args);
+                }
+
                 public async Task<int> RunAsync(string[] args)
                 {
                     using var run = _session.EnterRun();
@@ -128,28 +145,9 @@ public static class CliApplicationBuilderEmitter
                             return await run.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
                         return await CommandDispatcher.Dispatch(services, remaining, cts.Token);
                     }
-                    catch (global::SuperCli.Exceptions.CommandExitException ex)
+                    catch (global::System.Exception ex) when (IsCommandError(ex))
                     {
-                        if (ex.Message.Length > 0) Console.Error.WriteLine(ex.Message);
-                        return ex.ExitCode;
-                    }
-                    catch (global::SuperCli.Exceptions.CommandNotFoundException ex)
-                    {
-                        Console.Error.WriteLine(ex.Message);
-                        if (ex.HelpText != null)
-                        {
-                            Console.WriteLine();
-                            Console.WriteLine(ex.HelpText);
-                        }
-                        return 1;
-                    }
-                    catch (global::System.Exception ex) when (
-                        ex is global::SuperCli.Exceptions.ArgumentParseException
-                            or global::SuperCli.Exceptions.PluginServiceException
-                            or global::SuperCli.Exceptions.PluginConfigurationException)
-                    {
-                        Console.Error.WriteLine(ex.Message);
-                        return 1;
+                        return ReportCommandError(ex);
                     }
                     catch (global::System.OperationCanceledException) when (cts.IsCancellationRequested)
                     {
@@ -159,6 +157,29 @@ public static class CliApplicationBuilderEmitter
                     {
                         Console.CancelKeyPress -= cancelHandler;
                     }
+                }
+
+                private static bool IsCommandError(global::System.Exception ex) =>
+                    ex is global::SuperCli.Exceptions.CommandExitException
+                       or global::SuperCli.Exceptions.CommandNotFoundException
+                       or global::SuperCli.Exceptions.ArgumentParseException
+                       or global::SuperCli.Exceptions.PluginServiceException
+                       or global::SuperCli.Exceptions.PluginConfigurationException;
+
+                private static int ReportCommandError(global::System.Exception ex)
+                {
+                    if (ex is global::SuperCli.Exceptions.CommandExitException exit)
+                    {
+                        if (exit.Message.Length > 0) Console.Error.WriteLine(exit.Message);
+                        return exit.ExitCode;
+                    }
+                    Console.Error.WriteLine(ex.Message);
+                    if (ex is global::SuperCli.Exceptions.CommandNotFoundException { HelpText: { } help })
+                    {
+                        Console.WriteLine();
+                        Console.WriteLine(help);
+                    }
+                    return 1;
                 }
             }
 

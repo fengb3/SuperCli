@@ -3,6 +3,8 @@
 param(
     [string]$JitPath,
     [string]$AotPath,
+    [string]$RunOnceJitPath,
+    [string]$RunOnceAotPath,
     [ValidateRange(1, 100000)][int]$Iterations = 20,
     [ValidateRange(0, 100000)][int]$Warmup = 3,
     [string]$Output = (Join-Path $PSScriptRoot '../artifacts/benchmarks/startup.csv')
@@ -10,7 +12,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (!$JitPath -and !$AotPath) { throw 'Supply -JitPath, -AotPath or both published executables.' }
+if (!$JitPath -and !$AotPath -and !$RunOnceJitPath -and !$RunOnceAotPath) {
+    throw 'Supply at least one published executable.'
+}
 
 # Process.PeakWorkingSet64 may lose the process after exit. Query its still-open handle
 # on Windows so short-lived commands need no polling during the timed interval.
@@ -31,7 +35,7 @@ if ($IsWindows -and !('SuperCliBenchmarks.Memory' -as [type])) {
 '@
 }
 
-$targets = [ordered]@{ JIT = $JitPath; AOT = $AotPath }
+$targets = [ordered]@{ JIT = $JitPath; AOT = $AotPath; RunOnceJIT = $RunOnceJitPath; RunOnceAOT = $RunOnceAotPath }
 $cases = foreach ($target in $targets.GetEnumerator()) {
     if (!$target.Value) { continue }
     $exe = (Resolve-Path -LiteralPath $target.Value).ProviderPath

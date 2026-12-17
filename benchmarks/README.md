@@ -5,7 +5,8 @@ BenchmarkDotNet runner references a small executable that uses the local SuperCl
 runtime and source generator. Publishing the executable separately keeps the
 measurement tools out of the process startup tests.
 
-See the [initial measurements](BASELINE.md) for a sample run after the P0 fixes.
+See the [initial measurements](BASELINE.md) after the P0 fixes and the
+[one-shot comparison](RUN_ONCE.md) for the generated direct calls.
 
 ## Check the workloads
 
@@ -13,9 +14,10 @@ See the [initial measurements](BASELINE.md) for a sample run after the P0 fixes.
 dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --verify
 ```
 
-Verification calls every scenario twice on the same application. Each measured
-invocation also checks its exit code. No command writes to the console or loads
-plugins. All scenarios share the same command tree.
+Verification runs the six cases below twice on the same application. It also
+checks the one-shot workloads through both entry points. Each measured invocation
+checks its exit code. No command writes to the console or loads plugins. All
+scenarios share the same command tree.
 
 | Case | Command | Expected exit | What changes |
 | --- | --- | ---: | --- |
@@ -50,6 +52,19 @@ allocated bytes per operation in the reports under `steady/results`.
 These measurements overlap. Adding the rows or subtracting them to infer exact
 component costs would ignore lazy initialization and service resolution.
 
+## Compare one-shot invocation
+
+```powershell
+dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --filter '*RunOnceBenchmarks*' --job short --artifacts artifacts/benchmarks/once
+```
+
+`FullHost` builds, runs and disposes a default application per call. `RunOnce`
+uses `CliApplication.RunOnceAsync` with the same inputs. Both select a prebuilt
+argument array, await the result and check its exit code. Ping, DeepPing and
+Arguments exercise the direct path. Mixed rotates four spellings and values.
+EqualLength uses `--text`, `--size` and `--flag` to test option matching without
+distinct token lengths. Filter checks that the full pipeline still runs.
+
 ## First invocation
 
 ```powershell
@@ -73,7 +88,19 @@ dotnet publish $probe -c Release -r win-x64 -p:ProbeAot=true -o artifacts/benchm
 ./benchmarks/Measure-Startup.ps1 -JitPath artifacts/benchmarks/jit/SuperCli.Benchmarks.Probe.exe -AotPath artifacts/benchmarks/aot/SuperCli.Benchmarks.Probe.exe
 ```
 
-Supply either executable or both. Each round shuffles the runtime and command
+For a side-by-side comparison, publish the one-shot variants as well. Keep all
+four output directories separate.
+
+```powershell
+dotnet publish $probe -c Release -r win-x64 --self-contained false -p:ProbeRunOnce=true -o artifacts/benchmarks/once-jit
+dotnet publish $probe -c Release -r win-x64 -p:ProbeAot=true -p:ProbeRunOnce=true -o artifacts/benchmarks/once-aot
+$exe = 'SuperCli.Benchmarks.Probe.exe'
+$dir = 'artifacts/benchmarks'
+./benchmarks/Measure-Startup.ps1 -JitPath "$dir/jit/$exe" -AotPath "$dir/aot/$exe" `
+    -RunOnceJitPath "$dir/once-jit/$exe" -RunOnceAotPath "$dir/once-aot/$exe" -Output "$dir/compare.csv"
+```
+
+Supply any subset of the executables. Each round shuffles the runtime and command
 combinations for Ping and Arguments. The script checks the exit code and empty
 output, times process launch through exit, and reads peak working set on Windows.
 Missing memory samples are left blank. Defaults are `-Warmup 3` and `-Iterations 20`.
