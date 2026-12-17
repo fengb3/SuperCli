@@ -181,7 +181,8 @@ public static class CommandDispatchEmitter
          .WithParameters(
              "IServiceProvider sp",
              "string[] args",
-             "CancellationToken ct")
+             "CancellationToken ct",
+             "CommandExecuteContext? context = null")
          .WithKeyword("public")
          .WithKeyword("static");
 
@@ -225,7 +226,7 @@ public static class CommandDispatchEmitter
                 s.Case(c =>
                 {
                     c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
-                    c.AppendLine($"return await Dispatch_{methodName}(sp, args, ct);");
+                    c.AppendLine($"return await Dispatch_{methodName}(sp, args, ct, context);");
                 });
             }
         });
@@ -253,7 +254,7 @@ public static class CommandDispatchEmitter
     }
 
     /// <summary>
-    /// 生成单个路由方法。分支节点生成嵌套 switch，叶子节点生成 context 创建和调用。
+    /// 生成单个路由方法。分支节点传递上下文，叶子节点填充命令信息并调用管线。
     /// 包含 help flag 检测和未知命令错误提示。
     /// </summary>
     private static void EmitDispatchMethod(MethodOption m, DispatchNode node, string pathLabel)
@@ -267,7 +268,8 @@ public static class CommandDispatchEmitter
          .WithParameters(
              "IServiceProvider sp",
              "string[] args",
-             "CancellationToken ct")
+             "CancellationToken ct",
+             "CommandExecuteContext? context")
          .WithKeyword("private")
          .WithKeyword("static");
 
@@ -311,7 +313,7 @@ public static class CommandDispatchEmitter
                         c.AppendLine("    return 0;");
                         c.AppendLine("}");
                         c.AppendLine("using var chain = global::SuperCli.Plugins.PluginApplicationSession.EnterLocalCommand(sp);");
-                        c.AppendLine("var context = sp.GetRequiredService<CommandExecuteContext>();");
+                        c.AppendLine("context ??= sp.GetRequiredService<CommandExecuteContext>();");
                         c.AppendLine($"context.CommandName = {SymbolDisplay.FormatLiteral(leaf.FullCommandName, true)};");
                         c.AppendLine("context.Arguments = args;");
                         c.AppendLine($"context.CommandDepth = {leaf.Depth + 1};");
@@ -326,7 +328,7 @@ public static class CommandDispatchEmitter
                     s.Case(c =>
                     {
                         c.Value = SymbolDisplay.FormatLiteral(child.Key, true);
-                        c.AppendLine($"return await Dispatch_{childMethodName}(sp, args, ct);");
+                        c.AppendLine($"return await Dispatch_{childMethodName}(sp, args, ct, context);");
                     });
                 }
             }

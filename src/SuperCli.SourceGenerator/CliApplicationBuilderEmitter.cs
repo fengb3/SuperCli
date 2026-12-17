@@ -71,9 +71,15 @@ public static class CliApplicationBuilderEmitter
             {{(models.IsDefaultOrEmpty ? "internal" : "public")}} sealed class CliApplication : global::System.IAsyncDisposable
             {
                 private readonly PluginApplicationSession _session;
+                private readonly bool _reuseContext;
                 private PluginCommandTree? _plugins => _session.Commands;
 
-                internal CliApplication(PluginApplicationSession session) => _session = session;
+                internal CliApplication(PluginApplicationSession session, bool reuseContext = false)
+                {
+                    _session = session;
+                    _reuseContext = reuseContext;
+                }
+
                 public ValueTask DisposeAsync() => _session.DisposeAsync();
                 public PluginServiceScope CreateAsyncScope() => _session.CreateAsyncScope();
 
@@ -129,21 +135,15 @@ public static class CliApplicationBuilderEmitter
                     Console.CancelKeyPress += cancelHandler;
                     try
                     {
-                        await using var invocation = run.CreateAsyncScope();
-                        var services = invocation.ServiceProvider;
-                        var context = services.GetRequiredService<CommandExecuteContext>();
-                        var remaining = OutputOptionsParser.ParseAndStrip(args, context, _plugins, out int end);
-                        {{parseOptions.Replace("\n", "\n            ")}}
-                        // Preserve the separator and the untouched tail for filters, commands and plugins.
-                        if (end < args.Length)
+                        // EnterRun keeps the root alive until the invocation has been disposed.
+                        if (_plugins == null)
                         {
-                            int offset = remaining.Length;
-                            global::System.Array.Resize(ref remaining, offset + args.Length - end);
-                            global::System.Array.Copy(args, end, remaining, offset, args.Length - end);
+                            await using var local = _session.Services.CreateAsyncScope();
+                            return await DispatchRunAsync(run, local.ServiceProvider, args, cts.Token);
                         }
-                        if (_plugins != null)
-                            return await run.DispatchAsync(services, context, remaining, cts.Token, {{validate}});
-                        return await CommandDispatcher.Dispatch(services, remaining, cts.Token);
+
+                        await using var invocation = run.CreateAsyncScope();
+                        return await DispatchRunAsync(run, invocation.ServiceProvider, args, cts.Token);
                     }
                     catch (global::System.Exception ex) when (IsCommandError(ex))
                     {
@@ -157,6 +157,24 @@ public static class CliApplicationBuilderEmitter
                     {
                         Console.CancelKeyPress -= cancelHandler;
                     }
+                }
+
+                private Task<int> DispatchRunAsync(PluginApplicationSession.Run run, IServiceProvider services,
+                    string[] args, CancellationToken token)
+                {
+                    var context = services.GetRequiredService<CommandExecuteContext>();
+                    var remaining = OutputOptionsParser.ParseAndStrip(args, context, _plugins, out int end);
+                    {{parseOptions.Replace("\n", "\n        ")}}
+                    // Preserve the separator and the untouched tail for filters, commands and plugins.
+                    if (end < args.Length)
+                    {
+                        int offset = remaining.Length;
+                        global::System.Array.Resize(ref remaining, offset + args.Length - end);
+                        global::System.Array.Copy(args, end, remaining, offset, args.Length - end);
+                    }
+                    if (_plugins != null)
+                        return run.DispatchAsync(services, context, remaining, token, {{validate}});
+                    return CommandDispatcher.Dispatch(services, remaining, token, _reuseContext ? context : null);
                 }
 
                 private static bool IsCommandError(global::System.Exception ex) =>
@@ -192,7 +210,20 @@ public static class CliApplicationBuilderEmitter
                 internal static CliApplication Build(CliApplicationBuilder builder, PluginServiceCatalog catalog, ServiceProviderOptions? options = null)
                 {
                     return new CliApplication(builder.BuildPluginSession(GeneratedCommandCatalog.CreateHostCatalog,
-                        catalog, static service => service, options));
+                        catalog, static service => service, options), CanReuseContext(builder.Services));
+                }
+
+                // DI selects the last unkeyed registration. A transient override must still
+                // be resolved again at the leaf, after help and inside the local call chain.
+                private static bool CanReuseContext(IServiceCollection services)
+                {
+                    for (int i = services.Count - 1; i >= 0; i--)
+                    {
+                        var service = services[i];
+                        if (service.ServiceType == typeof(CommandExecuteContext) && !service.IsKeyedService)
+                            return service.Lifetime != ServiceLifetime.Transient;
+                    }
+                    return false;
                 }
             }
             """;

@@ -5,8 +5,9 @@ BenchmarkDotNet runner references a small executable that uses the local SuperCl
 runtime and source generator. Publishing the executable separately keeps the
 measurement tools out of the process startup tests.
 
-See the [initial measurements](BASELINE.md) after the P0 fixes and the
-[one-shot comparison](RUN_ONCE.md) for the generated direct calls.
+See the [initial measurements](BASELINE.md) after the P0 fixes, the
+[one-shot comparison](RUN_ONCE.md) for generated direct calls, and the
+[full host comparison](FULL_HOST.md) for context reuse and local DI scopes.
 
 ## Check the workloads
 

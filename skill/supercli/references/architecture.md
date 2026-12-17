@@ -50,6 +50,12 @@ Calls requiring filters, framework parameters, disposal, global options or
 declared plugin services use the full host. Only the direct path skips Ctrl+C
 subscription.
 
+Each `RunAsync` call owns a fresh async DI scope. Local dispatch passes the
+scoped `CommandExecuteContext` from option parsing to the selected command.
+A transient override still resolves again at the leaf. Enabling plugins
+keeps the invocation scope registered with the plugin session. Public
+`CreateAsyncScope()` scopes always remain tracked by the application.
+
 The full host runs these stages in order.
 
 ```
