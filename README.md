@@ -346,6 +346,12 @@ dotnet run --project demo/SuperCli.Demo/SuperCli.Demo.csproj -- calc add --x 1 -
 
 The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.0` for Roslyn compatibility. If the DLL gets locked by `CSharpLanguageServer` during build, kill the process and retry.
 
+### Benchmarks
+
+Run `dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --verify`
+to check the benchmark commands. The [benchmark guide](benchmarks/README.md)
+separates steady-state allocations, first invocation and JIT or Native AOT process startup.
+
 ### NuGet releases
 
 Update the [shared version](src/SuperCli.Version.props) to release `SuperCli`

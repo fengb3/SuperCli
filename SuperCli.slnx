@@ -2,6 +2,10 @@
   <Folder Name="/Docs/">
     <File Path="docs/superpowers/specs/2026-06-01-super-cli-design.md" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/SuperCli.Benchmarks.Probe/SuperCli.Benchmarks.Probe.csproj" />
+    <Project Path="benchmarks/SuperCli.Benchmarks/SuperCli.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/demo/">
     <Project Path="demo/SuperCli.Demo.Contracts/SuperCli.Demo.Contracts.csproj" />
     <Project Path="demo/SuperCli.Demo/SuperCli.Demo.csproj" />

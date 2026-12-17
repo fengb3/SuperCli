@@ -1,0 +1,85 @@
+# SuperCli benchmarks
+
+Run the commands below from the repository root with the .NET 10 SDK. The
+BenchmarkDotNet runner references a small executable that uses the local SuperCli
+runtime and source generator. Publishing the executable separately keeps the
+measurement tools out of the process startup tests.
+
+See the [initial measurements](BASELINE.md) for a sample run after the P0 fixes.
+
+## Check the workloads
+
+```powershell
+dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --verify
+```
+
+Verification calls every scenario twice on the same application. Each measured
+invocation also checks its exit code. No command writes to the console or loads
+plugins. All scenarios share the same command tree.
+
+| Case | Command | Expected exit | What changes |
+| --- | --- | ---: | --- |
+| Ping | `probe ping` | 5 | Two command segments, no arguments |
+| DeepPing | `probe deep level three ping` | 6 | Five segments, no arguments |
+| Arguments | `probe run` | 7 | String, integer and flag |
+| Singleton | `injected run` | 7 | One singleton constructor dependency |
+| Scoped | `injected run` | 7 | Same command and service, scoped lifetime |
+| Filter | `probe filtered` | 7 | One user filter increments the command's exit code from 6 to 7 |
+
+The last four cases use `--str "hello world" --number 13 --flag`. Argument arrays
+are prepared outside the timed operation. Only the two injection cases register a
+business service.
+
+## Steady state
+
+```powershell
+dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --filter '*' --job short --artifacts artifacts/benchmarks/steady
+```
+
+Use the short job for a quick baseline. Omit `--job short` for BenchmarkDotNet's
+normal adaptive run before evaluating small changes. Compare the median time and
+allocated bytes per operation in the reports under `steady/results`.
+
+| Benchmark | Timed operation |
+| --- | --- |
+| FullInvocation | Create the builder, register services, build, run once and dispose asynchronously |
+| ReuseApplication | Call `RunAsync` on an existing application, including its per-call scope |
+| BuildAndDispose | Build and dispose an application with no business service |
+| CreateAndDisposeScope | Create and dispose a public scope on an existing application |
+
+These measurements overlap. Adding the rows or subtracting them to infer exact
+component costs would ignore lazy initialization and service resolution.
+
+## First invocation
+
+```powershell
+dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --filter '*FullInvocation*' --strategy ColdStart --launchCount 5 --warmupCount 0 --iterationCount 1 --invocationCount 1 --unrollFactor 1 --artifacts artifacts/benchmarks/first
+```
+
+Each worker measures one complete invocation without a warmup. The worker process
+and CLR have already started. Increase `--launchCount` for more samples. Use the
+steady-state job for allocation comparisons.
+
+## Process startup
+
+The following PowerShell 7 example targets Windows x64. For other platforms,
+adjust the runtime identifier and executable names. Native AOT needs the platform
+toolchain. The `ProbeAot` property enables AOT only in the executable project.
+
+```powershell
+$probe = 'benchmarks/SuperCli.Benchmarks.Probe'
+dotnet publish $probe -c Release -r win-x64 --self-contained false -o artifacts/benchmarks/jit
+dotnet publish $probe -c Release -r win-x64 -p:ProbeAot=true -o artifacts/benchmarks/aot
+./benchmarks/Measure-Startup.ps1 -JitPath artifacts/benchmarks/jit/SuperCli.Benchmarks.Probe.exe -AotPath artifacts/benchmarks/aot/SuperCli.Benchmarks.Probe.exe
+```
+
+Supply either executable or both. Each round shuffles the runtime and command
+combinations for Ping and Arguments. The script checks the exit code and empty
+output, times process launch through exit, and reads peak working set on Windows.
+Missing memory samples are left blank. Defaults are `-Warmup 3` and `-Iterations 20`.
+Use `-Output` to change the raw CSV path from `artifacts/benchmarks/startup.csv`.
+
+Keep the machine, runtime, power settings, command tree and job settings fixed
+when comparing revisions. Run one measurement at a time. The extra commands and
+registrations here change the baseline relative to the smaller host in
+[#24](https://github.com/fengb3/SuperCli/issues/24).
