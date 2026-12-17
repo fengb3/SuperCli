@@ -211,6 +211,43 @@ internal static class CommandCatalogEmitter
     private static string PathExpression(string[] path) => Elements(path.Select(Literal));
     private static string Boolean(bool value) => value ? "true" : "false";
 
+    // An option separator can also be a literal command segment. Only those prefixes
+    // need a static path check, and plugin hosts already have the merged command tree.
+    private static string EmitSeparatorCheck(Catalog catalog, GlobalOptionsClassModel? globals)
+    {
+        var prefixes = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var command in catalog.Commands)
+            for (var i = 0; i < command.Path.Length; i++)
+                if (command.Path[i] == "--")
+                    prefixes.Add(PathExpression(command.Path.Take(i + 1).ToArray()));
+        var options = new List<string>();
+        foreach (var option in globals?.Options ?? [])
+        {
+            var names = Literal(option.CliName);
+            if (option.ShortName != null) names += " or " + Literal(option.ShortName);
+            options.Add($"case {names}: {(option.IsFlag ? "" : "if (++i == prefix.Count) return false; ")}continue;");
+        }
+        return $$"""
+            internal static bool IsLiteralSeparator(global::System.Collections.Generic.List<string> prefix,
+                global::SuperCli.Plugins.PluginCommandTree? plugins)
+            {
+                {{(prefixes.Count == 0 ? "if (plugins == null) return false;" : "")}}
+                // --output is already stripped. Skip global options without binding or validating them.
+                var path = new global::System.Collections.Generic.List<string>();
+                for (int i = 0; i < prefix.Count; i++)
+                {
+                    switch (prefix[i])
+                    {
+                        {{string.Join("\n            ", options)}}
+                        default: path.Add(prefix[i]); break;
+                    }
+                }
+                path.Add("--");
+                {{(prefixes.Count == 0 ? "return plugins.ContainsPath(path);" : $"return plugins == null ? path is {string.Join(" or ", prefixes)} : plugins.ContainsPath(path);")}}
+            }
+            """;
+    }
+
     internal static string EmitHost(IEnumerable<CommandClassModel> models, GlobalOptionsClassModel? globals,
         string description, string version)
     {
@@ -241,6 +278,8 @@ internal static class CommandCatalogEmitter
                         {{Elements(globalOptions)}},
                         {{Elements(groups)}},
                         {{Elements(commands)}});
+
+                {{EmitSeparatorCheck(catalog, globals).Replace("\n", "\n    ")}}
             }
             """;
     }

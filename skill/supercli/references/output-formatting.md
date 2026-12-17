@@ -12,13 +12,15 @@ any runtime reflection — fully Native AOT compatible.
 app server list                       # default: json
 app server list --output json
 app server list --output markdown
-app --output markdown server list     # can appear anywhere
+app --output markdown server list     # may also precede the command
 app --output yaml server list         # error: Unknown output format 'yaml'. Known: json, markdown.
 ```
 
 - Default format: **`json`**.
 - Unknown or missing value → `ArgumentParseException`, exit code `1`.
-- The token is stripped before dispatch, so it never leaks into command argument parsing.
+- SuperCli strips `--output` and its value before dispatch. After the
+  [`--` separator](arguments.md#argument-separator), both remain in
+  `CommandExecuteContext.Arguments` and have no effect on the format.
 
 ## Mark output types with `[Output]`
 
@@ -75,8 +77,8 @@ internal partial class ServerCommand
 }
 ```
 
-`IOutputFormatter` is a **singleton** that reads the active format from `CommandExecuteContext` at
-call time, so the same instance serves every command.
+The default `IOutputFormatter` is scoped to each `RunAsync` call and reads the active
+format from that call's `CommandExecuteContext`.
 
 ## Constructor vs method-parameter injection
 

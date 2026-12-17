@@ -12,7 +12,7 @@ namespace SuperCli.SourceGenerator;
 /// <see cref="Code"/>, matching the codebase's standard emitter style):
 /// <list type="number">
 ///   <item><c>OutputOptionsParser</c> — strips the framework-intrinsic <c>--output</c> global option.
-///     Always emitted.</item>
+///     Emitted for the host application.</item>
 ///   <item><c>OutputFormatterImpl</c> + <c>OutputJson</c> + <c>OutputMarkdown</c> — the generated
 ///     <see cref="global::SuperCli.IOutputFormatter"/> with closed <c>Serialize&lt;T&gt;</c> dispatch
 ///     switches, plus per-type JSON (via <c>Utf8JsonWriter</c>) and Markdown writers. No reflection,
@@ -30,7 +30,7 @@ public static class OutputFormatterEmitter
 {
     /// <summary>
     /// Emits <c>OutputOptionsParser</c> — the framework-intrinsic parser for the <c>--output</c>
-    /// global option. Always emitted and called from <c>RunAsync</c> independently of any
+    /// global option. Called from <c>RunAsync</c> independently of any
     /// <c>[GlobalOptions]</c> class.
     /// </summary>
     public static string EmitOutputOptionsParser()
@@ -54,12 +54,13 @@ public static class OutputFormatterEmitter
                 {
                     m.WithName("ParseAndStrip")
                      .WithReturnType("string[]")
-                     .WithParameters("string[] args", "CommandExecuteContext ctx", "bool validateEach = false")
+                     .WithParameters("string[] args", "CommandExecuteContext ctx", "global::SuperCli.Plugins.PluginCommandTree? plugins", "out int end")
                      .WithKeyword("public")
                      .WithKeyword("static");
 
                     m.AppendLine("var remaining = new global::System.Collections.Generic.List<string>();");
                     m.AppendLine("var format = \"json\";");
+                    m.AppendLine("end = args.Length;");
 
                     m.For(f =>
                     {
@@ -67,17 +68,23 @@ public static class OutputFormatterEmitter
                          .WithCondition("i < args.Length")
                          .WithIterator("i++");
 
+                        f.If(separator =>
+                        {
+                            separator.Condition = "args[i] == \"--\" && !GeneratedCommandCatalog.IsLiteralSeparator(remaining, plugins)";
+                            separator.AppendLine("end = i;");
+                            separator.AppendLine("break;");
+                        });
                         f.If(isOutput =>
                         {
                             isOutput.Condition = "args[i] == \"--output\"";
                             isOutput.If(check =>
                             {
-                                check.Condition = "i + 1 >= args.Length";
+                                check.Condition = "i + 1 >= args.Length || args[i + 1] == \"--\"";
                                 check.AppendLine("throw new global::SuperCli.Exceptions.ArgumentParseException(\"Option '--output' requires a value. Known formats: json, markdown.\");");
                             }).Else(set =>
                             {
                                 set.AppendLine("format = args[i + 1];");
-                                set.AppendLine("if (validateEach) ValidateFormat(format);");
+                                set.AppendLine("if (plugins != null) ValidateFormat(format);");
                                 set.AppendLine("i++;");
                             });
                             isOutput.AppendLine("continue;");
@@ -85,7 +92,7 @@ public static class OutputFormatterEmitter
                         f.AppendLine("remaining.Add(args[i]);");
                     });
 
-                    m.AppendLine("if (!validateEach) ValidateFormat(format);");
+                    m.AppendLine("if (plugins == null) ValidateFormat(format);");
                     m.AppendLine("ctx.OutputFormat = format;");
                     m.AppendLine("return remaining.ToArray();");
                 });

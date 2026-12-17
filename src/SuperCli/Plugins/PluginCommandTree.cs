@@ -143,6 +143,15 @@ public sealed class PluginCommandTree : IAsyncDisposable
     private static PluginConfigurationException Conflict(string message, string first, string second)
         => new($"{message}{Environment.NewLine}  {first}{Environment.NewLine}  {second}");
 
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public bool ContainsPath(IReadOnlyList<string> path)
+    {
+        var node = root;
+        for (int i = 0; i < path.Count; i++)
+            if (!node.Children.TryGetValue(path[i], out node)) return false;
+        return true;
+    }
+
     public CommandRoute Route(string[] args)
     {
         var node = root;
@@ -154,7 +163,7 @@ public sealed class PluginCommandTree : IAsyncDisposable
                 return new(this, CommandRouteKind.Unknown, node, args[i]);
             node = child;
             if (node.Command is null) continue;
-            for (int j = i + 1; j < args.Length; j++)
+            for (int j = i + 1; j < args.Length && args[j] != "--"; j++)
                 if (IsHelp(args[j])) return new(this, CommandRouteKind.Help, node);
             return new(this, node.Plugin is null ? CommandRouteKind.Local : CommandRouteKind.Plugin, node);
         }

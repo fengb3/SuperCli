@@ -327,6 +327,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 }
                 var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated, globalOpts);
                 spc.AddSource("CliApplication.g.cs", SourceText.From(source, Encoding.UTF8));
+                spc.AddSource("OutputOptions.g.cs", SourceText.From(OutputFormatterEmitter.EmitOutputOptionsParser(), Encoding.UTF8));
             }
             catch (System.Exception ex)
             {
@@ -356,13 +357,11 @@ public sealed class CommandGenerator : IIncrementalGenerator
         });
 
         // 为 [Output] 类型生成 JSON context、Markdown 渲染器和 IOutputFormatter 实现。
-        // OutputOptions / OutputFormatter 始终生成（即使没有 [Output] 类型），保证 DI 注册永远可解析。
+        // OutputFormatter 始终生成（即使没有 [Output] 类型），保证 DI 注册永远可解析。
         context.RegisterSourceOutput(allOutputTypes, (spc, models) =>
         {
             try
             {
-                spc.AddSource("OutputOptions.g.cs", SourceText.From(OutputFormatterEmitter.EmitOutputOptionsParser(), Encoding.UTF8));
-
                 var closure = BuildOutputClosure(models, spc);
                 spc.AddSource("OutputFormatter.g.cs", SourceText.From(OutputFormatterEmitter.EmitOutputFormatter(closure), Encoding.UTF8));
             }

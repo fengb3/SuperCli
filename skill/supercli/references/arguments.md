@@ -45,6 +45,13 @@ public sealed class ArgumentAttribute : Attribute
 }
 ```
 
+## Argument separator
+
+After the command path, the first `--` ends parsing. SuperCli keeps the separator and all
+following tokens in `CommandExecuteContext.Arguments` and ignores them when processing
+help, global options, command options and positional arguments. A command path segment
+named `--` still routes normally.
+
 ## Default values
 
 Parameters with defaults are optional. Both options and positional arguments support them:
@@ -67,7 +74,7 @@ These parameters are **never** CLI options — the framework resolves them for y
 | ----------------------------- | -------------------------------------------------------- |
 | `CancellationToken`           | A token cancelled on `Ctrl+C`                            |
 | `CommandExecuteContext`       | The current execution context (see [filters.md](filters.md)) |
-| `IOutputFormatter`            | The formatter singleton (see [output-formatting.md](output-formatting.md)) |
+| `IOutputFormatter`            | The [scoped formatter](output-formatting.md) for this run |
 | Any other DI-registered type  | Resolved from the service provider (see [di.md](di.md))  |
 
 ```csharp

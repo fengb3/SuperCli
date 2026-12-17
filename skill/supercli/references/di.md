@@ -13,15 +13,9 @@ public class CliApplicationBuilder
 }
 ```
 
-`CreateBuilder()` registers these framework defaults. Calling `LoadPlugin` enables
-per-command scopes for the context, global options, and formatter when the application is built.
-
-| Registration | Ordinary CLI | Plugin-enabled CLI |
-| --- | --- | --- |
-| Each `[Command]` class and `[CommandFilter]` filter | Scoped | Scoped |
-| The `[GlobalOptions]` class | Singleton | Scoped |
-| `CommandExecuteContext` | Singleton | Scoped |
-| `IOutputFormatter` → `OutputFormatterImpl` | Singleton | Scoped |
+Each `RunAsync` call gets its own DI scope, with or without plugins. By default, the
+command, filters, `[GlobalOptions]` object, `CommandExecuteContext` and `IOutputFormatter`
+are scoped to that call.
 
 ## Add your own services
 
@@ -68,8 +62,9 @@ This is how `public void Port(IOutputFormatter formatter)` works without `format
 
 - Commands and filters are **scoped** — a fresh instance is created for each command invocation
   within the dispatch scope. Constructor state won't leak across runs.
-- Resolve the plugin-enabled context and global options inside the command scope.
-  Local commands and host services called back by a plugin see that invocation's values.
+- Local commands and host services called back by a plugin share the invocation's values.
+- Avoid injecting scoped services into singletons. Pass the values needed for each call
+  as method arguments instead.
 - Prefer constructor injection for dependencies used by many methods; use method-parameter injection
   for one-off dependencies like `IOutputFormatter`.
 

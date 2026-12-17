@@ -24,8 +24,8 @@ app --verbose calc add --x 1 --y 2
 app -v -of json tool greet Alice
 ```
 
-> One `[GlobalOptions]` class per project. It is registered as a **singleton** and can appear
-> anywhere on the command line (the parser strips recognized tokens before dispatch).
+> Define one `[GlobalOptions]` class per project. By default, each `RunAsync` call gets
+> a fresh instance.
 
 ## Attributes
 
@@ -56,12 +56,9 @@ public bool Verbose { get; set; } =
     Environment.GetEnvironmentVariable("VERBOSE") == "true";
 ```
 
-The generated parser re-runs the initializer each invocation, so a singleton options object never
-leaks a previous run's value.
-
 ## Inject global options into commands
 
-The options object is a singleton resolved from DI. Inject it via constructor:
+Use constructor injection to access the current run's options.
 
 ```csharp
 [Command("calc")]
@@ -84,10 +81,11 @@ internal partial class CalcCommand
 Inside `RunAsync`, the framework applies options in this order before dispatch:
 
 1. `--output` is stripped (framework-intrinsic — see [output-formatting.md](output-formatting.md))
-2. Global options are stripped and applied to the singleton
+2. Global options are stripped and applied to the current run's options object
 3. The remainder is dispatched to the command
 
-So `--verbose` and `--output json` can be freely intermixed with the command path and its options.
+You can mix `--verbose` and `--output json` with the command path and its options up to the
+[`--` separator](arguments.md#argument-separator).
 
 ## Built-in global option: `--output`
 

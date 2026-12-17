@@ -307,7 +307,7 @@ public static class CommandDispatchEmitter
              .WithKeyword("private")
              .WithKeyword("static");
 
-            m.AppendLine("for (var i = startIndex; i < args.Length; i++)");
+            m.AppendLine("for (var i = startIndex; i < args.Length && args[i] != \"--\"; i++)");
             m.AppendLine("{");
             m.AppendLine("    if (args[i] == \"-h\" || args[i] == \"--help\" || args[i] == \"-?\")");
             m.AppendLine("        return true;");

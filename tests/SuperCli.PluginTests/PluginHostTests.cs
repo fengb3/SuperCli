@@ -492,16 +492,63 @@ public sealed class PluginHostTests : IDisposable
         Assert.Contains("Could not load native library", invalidLibrary.Error);
     }
 
-    [Fact]
-    public async Task EachRunSharesScopedOptionsFormatterAndContextWithLocalFilters()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EachRunSharesScopedOptionsFormatterAndContextWithLocalFilters(bool plugins)
     {
-        var app = Required.Value(directory.FullName);
+        var app = Required.Value(plugins ? directory.FullName : null);
+        Assert.Equal((7, "", ""), await Run(app, "calc", "number", "--x", "7", "-p", "dev"));
         Assert.Equal((0, "dev/3/markdown/called/3/True/False", ""),
             await Run(app, "scope", "-p", "dev", "show", "a b", "--output", "markdown", "--count", "3"));
         Assert.Equal((0, "生产//json/called/0/True/False", ""), await Run(app, "--profile", "生产", "scope", "show", ""));
         Assert.Equal((1, "", "Required global option '--profile' was not provided."), await Run(app, "scope", "show", "x"));
         Assert.Equal((23, "", ""), await Run(app, "-p", "dev", "scope", "quiet"));
         Assert.Equal((24, "", "业务错误"), await Run(app, "-p", "dev", "scope", "exit"));
+    }
+
+    [Fact]
+    public async Task OverlappingLocalRunsKeepTheirOwnArgumentsTokenOptionsAndFormatter()
+    {
+        var assembly = new GeneratorFixture([Globals, Local, """
+            using System;
+            using System.Threading.Tasks;
+            using SuperCli;
+            using SuperCli.Attributes;
+            namespace Sample;
+            [Command("state")] public class State(Options options, IOutputFormatter formatter)
+            {
+                private static readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                private static readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                private static string observed;
+
+                [Command("wait")] public async Task Wait(CommandExecuteContext ctx)
+                {
+                    var token = ctx.CancellationToken;
+                    var parsed = ctx.ParsedArgs;
+                    Started.SetResult();
+                    await Resume.Task;
+                    observed = $"{ctx.CommandName}/{string.Join(",", ctx.Arguments)}/{options.Profile}/{formatter.Format}/" +
+                               $"{token == ctx.CancellationToken}/{ReferenceEquals(parsed, ctx.ParsedArgs)}";
+                }
+
+                public static async Task<(int, int, string)> Check()
+                {
+                    await using var app = CliApplication.CreateBuilder().Build();
+                    var pending = app.RunAsync(["state", "wait", "-p", "first", "--output", "markdown"]);
+                    int other;
+                    try
+                    {
+                        await Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        other = await app.RunAsync(["calc", "number", "--x", "7", "-p", "second"]);
+                    }
+                    finally { Resume.SetResult(); }
+                    return (await pending, other, observed);
+                }
+            }
+            """]).Emit();
+        var check = assembly.GetType("Sample.State")!.GetMethod("Check")!.CreateDelegate<Func<Task<(int, int, string)>>>();
+        Assert.Equal((0, 7, "state wait/state,wait/first/markdown/True/True"), await check());
     }
 
     [Theory]
@@ -578,20 +625,100 @@ public sealed class PluginHostTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task CommandPathCanContainLiteralArgumentSeparator()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LeafHelpAndOutputOptionsStopAtArgumentSeparator(bool plugins)
+    {
+        var app = Plain.Value(plugins ? directory.FullName : null);
+        foreach (var flag in new[] { "--help", "-h", "-?", "--output" })
+            Assert.Equal((7, "", ""), await Run(app, "calc", "number", "--x", "7", "--", flag, "bad"));
+
+        var help = await Run(app, "calc", "number", "--help", "--", "--output", "bad");
+        Assert.Equal(0, help.Code);
+        Assert.Contains("Usage:", help.Output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FiltersCanRewriteOrShortCircuitBeforeBindingWithoutChangingCallerArguments(bool plugins)
     {
         var app = Compile(Entry, """
             using System;
+            using System.Threading.Tasks;
+            using SuperCli;
+            using SuperCli.Attributes;
+            [Command("filter"), CommandFilter<Filter>]
+            public class Commands
+            {
+                [Command("run")] public int Run(int x) => x;
+            }
+            public class Filter : ICommandFilter
+            {
+                public Task HandleAsync(CommandExecuteContext ctx, Func<CommandExecuteContext, Task> next)
+                {
+                    if (ctx.Arguments[^1] == "skip") return Task.CompletedTask;
+                    ctx.Arguments[3] = "9";
+                    return next(ctx);
+                }
+            }
+            """)(plugins ? directory.FullName : null);
+        string[] args = ["filter", "run", "--x", "bad", "--", "--help"];
+        Assert.Equal((9, "", ""), await Run(app, args));
+        Assert.Equal("bad", args[3]);
+        Assert.Equal((0, "", ""), await Run(app, "filter", "run", "--x", "bad", "--", "skip"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeparatorCannotSupplyMissingOptionValuesOrHideEarlierErrors(bool plugins)
+    {
+        var app = Required.Value(plugins ? directory.FullName : null);
+        Assert.Equal((1, "", "Required global option '--profile' was not provided."),
+            await Run(app, "calc", "number", "--x", "7", "--", "-p", "ignored"));
+        Assert.Equal((1, "", "Option '-p' requires a value."),
+            await Run(app, "calc", "number", "--x", "7", "-p", "--", "--help"));
+        Assert.Equal((1, "", "Option '--output' requires a value. Known formats: json, markdown."),
+            await Run(app, "calc", "number", "--output", "--", "json"));
+        Assert.Equal((1, "", "Option '--x' requires a value."),
+            await Run(app, "-p", "dev", "calc", "number", "--x", "--", "--help"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommandPathCanContainLiteralArgumentSeparator(bool plugins)
+    {
+        var app = Compile(Entry, Globals, """
+            using System;
+            using SuperCli;
             using SuperCli.Attributes;
             namespace Sample;
-            [Command("r")] public class Commands
+            [Command("r")] public class Commands(Options options)
             {
-                [Command("--")] public void Echo([Argument] string value) => Console.WriteLine($"[{value}]");
+                [Command("--")] public void Echo([Argument] string value, CommandExecuteContext ctx) =>
+                    Console.WriteLine($"[{value}]/{options.Profile}/{ctx.OutputFormat}/{string.Join("|", ctx.Arguments)}");
             }
-            """)(directory.FullName);
-        Assert.Equal((0, "[two words]", ""), await Run(app, "r", "--", "two words"));
-        Assert.Equal((0, "[]", ""), await Run(app, "r", "--", "", "--", "--unknown", "ignored"));
+            """)(plugins ? directory.FullName : null);
+        Assert.Equal((0, "[two words]/dev/json/r|--|two words", ""),
+            await Run(app, "r", "--", "two words", "-p", "dev"));
+        // Output options are removed before global option values are read.
+        Assert.Equal((0, "[test]/dev/json/r|--|test", ""),
+            await Run(app, "r", "-p", "--output", "markdown", "dev", "--", "test", "--output", "json"));
+        Assert.Equal((0, "[]/dev/markdown/r|--||--|--unknown|-p|other|--output|bad|-h", ""),
+            await Run(app, "r", "-p", "dev", "--", "", "--output", "markdown", "--", "--unknown", "-p", "other", "--output", "bad", "-h"));
+    }
+
+    [Fact]
+    public async Task PluginCommandMayUseLiteralSeparatorBeforeItsOptions()
+    {
+        WritePlugin("extra", "--", "run");
+        var app = Required.Value(directory.FullName);
+        var result = await Run(app, "extra", "-p", "dev", "--", "run", "--help", "--", "--count", "bad");
+        Assert.Equal(0, result.Code);
+        Assert.Contains("插件帮助", result.Output);
     }
 
     [Fact]

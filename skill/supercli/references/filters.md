@@ -95,7 +95,5 @@ The context carries everything a filter or command needs about the current invoc
 | `Items`           | `Dictionary<string, object>` for passing data between filters |
 | `ExitCode`        | Exit code slot                                           |
 
-> `CommandExecuteContext` is a **singleton** mutated per-invocation. That's why it's safe to inject
-> into filters and commands — by the time your code runs, the framework has set its current values.
-
-Filters and commands can stash per-request data in `context.Items` to hand off to a later stage.
+By default, filters and the command share one `CommandExecuteContext` per `RunAsync` call.
+Use `context.Items` to pass data between stages. Each call starts with empty `Items` and exit code 0.

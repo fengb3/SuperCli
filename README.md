@@ -149,7 +149,15 @@ app --verbose calc add --x 1 --y 2
 app -v -of json calc add --x 1 --y 2
 ```
 
-Inject them into any command via constructor:
+After the command path, `--` ends option, argument and help parsing. For example,
+`app calc add --x 1 --y 2 -- --help` runs the addition. Filters and commands can
+read the separator and the remaining tokens in `CommandExecuteContext.Arguments`.
+
+Each `RunAsync` call has its own DI scope. By default, the command and filters
+share that call's context, global options and output formatter. If you previously
+injected any of these into a singleton, pass the per-call values to it instead.
+
+Inject the global options through the command constructor.
 
 ```csharp
 [Command("calc")]
