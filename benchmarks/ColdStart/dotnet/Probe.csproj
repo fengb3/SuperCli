@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Entry Condition="'$(Entry)' == ''">SuperCli</Entry>
+    <PublishAot Condition="'$(Native)' == 'true'">true</PublishAot>
+    <PublishSingleFile Condition="'$(Native)' != 'true'">true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract Condition="'$(Native)' != 'true'">true</IncludeNativeLibrariesForSelfExtract>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="$(RuntimeFrameworkVersion)" />
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="$(RuntimeFrameworkVersion)" />
+    <KnownRuntimePack Update="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="$(RuntimeFrameworkVersion)" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(Entry)' == 'SuperCliFull'">
+    <DefineConstants>$(DefineConstants);FULL_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Entry)' == 'SuperCli' Or '$(Entry)' == 'SuperCliFull'">
+    <Compile Include="SuperCli.cs" />
+    <ProjectReference Include="../../../src/SuperCli/SuperCli.csproj" />
+    <ProjectReference Include="../../../src/SuperCli.SourceGenerator/SuperCli.SourceGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Entry)' == 'Caf'">
+    <Compile Include="Caf.cs" />
+    <PackageReference Include="ConsoleAppFramework" Version="5.8.1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Entry)' == 'Scl'">
+    <Compile Include="Scl.cs" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Entry)' == 'CliFx'">
+    <Compile Include="CliFx.cs" />
+    <PackageReference Include="CliFx" Version="3.0.1" />
+  </ItemGroup>
+</Project>

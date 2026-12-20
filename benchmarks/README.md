@@ -1,5 +1,19 @@
 # SuperCli benchmarks
 
+## Start here for CLI comparisons
+
+The [cold-start suite](ColdStart/README.md) measures launch through exit,
+peak working set, first-invocation managed allocation and executable size.
+It runs the same two commands across languages. Each observation starts a new
+process and executes one command. For just the .NET entries, use
+`python benchmarks/ColdStart/run.py --only jit aot` on Windows x64.
+
+## Earlier .NET diagnostics
+
+The older projects below are retained to reproduce past experiments. They use
+different command trees. Their repeated in-process timings and allocations
+do not enter the cold-start comparison.
+
 Run the commands below from the repository root with the .NET 10 SDK. The
 BenchmarkDotNet runner references a small executable that uses the local SuperCli
 runtime and source generator. Publishing the executable separately keeps the

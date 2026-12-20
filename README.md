@@ -374,9 +374,10 @@ The source generator project (`SuperCli.SourceGenerator`) targets `netstandard2.
 
 ### Benchmarks
 
-Run `dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --verify`
-to check the benchmark commands. The [benchmark guide](benchmarks/README.md)
-separates steady-state allocations, first invocation and JIT or Native AOT process startup.
+Run `python benchmarks/ColdStart/run.py` on Windows x64 to compare real CLI
+processes across .NET, Rust, Go, Node.js and Python. Each process handles one
+command and exits. The [benchmark guide](benchmarks/ColdStart/README.md)
+lists prerequisites, subset commands and the four metrics.
 
 ### NuGet releases
 

@@ -1,5 +1,9 @@
 # Comparing CLI entry points
 
+For the current single-command, cross-language comparison, use the
+[cold-start suite](../ColdStart/README.md). This directory reproduces the
+earlier .NET-only measurements.
+
 These optional .NET 10 projects are outside the solution. They compare a single
 invocation from a prebuilt argument array and a fresh process from launch to
 exit. Each executable has the same three leaves and no business dependencies,
