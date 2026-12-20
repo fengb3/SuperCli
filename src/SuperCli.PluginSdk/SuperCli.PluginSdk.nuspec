@@ -6,6 +6,7 @@
     <authors>SuperCli</authors>
     <license type="expression">MIT</license>
     <description>Build and publish Native AOT command plugins for SuperCli hosts.</description>
+    <releaseNotes>https://github.com/fengb3/SuperCli/releases/tag/v$version$</releaseNotes>
     <dependencies>
       <group targetFramework="net10.0">
         <dependency id="SuperCli" version="[$version$]" include="Compile,Runtime,Analyzers" />

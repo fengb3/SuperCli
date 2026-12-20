@@ -59,8 +59,9 @@ await using var app = builder.Build();
 return await app.RunAsync(args);
 ```
 
-For a single invocation with the default configuration, the source generator
-also provides a one-shot entry point (available in this checkout after 0.2.3).
+Starting with [0.3.0](https://github.com/fengb3/SuperCli/releases/tag/v0.3.0),
+you can use the generated one-shot entry point for a single invocation with
+the default configuration.
 
 ```csharp
 using SuperCli;

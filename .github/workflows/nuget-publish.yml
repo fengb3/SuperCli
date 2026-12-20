@@ -123,10 +123,14 @@ jobs:
           name: nuget-packages
           path: ${{ env.PACKAGE_OUTPUT_DIRECTORY }}
 
-      - name: Verify package files and tag
+      - name: Verify packages and tag, then locate release notes
+        id: release
         run: |
           test -f "$PACKAGE_OUTPUT_DIRECTORY/SuperCli.$VERSION.nupkg"
           test -f "$PACKAGE_OUTPUT_DIRECTORY/SuperCli.PluginSdk.$VERSION.nupkg"
+          if [[ -s "docs/release-notes/$VERSION.md" ]]; then
+            echo "notes=docs/release-notes/$VERSION.md" >> "$GITHUB_OUTPUT"
+          fi
           tag="v$VERSION"
           if git show-ref --verify --quiet "refs/tags/$tag"; then
             if [[ $(git rev-parse "$tag^{commit}") != "$GITHUB_SHA" ]]; then
@@ -165,6 +169,7 @@ jobs:
         with:
           tag_name: v${{ env.VERSION }}
           name: Release ${{ env.VERSION }}
+          body_path: ${{ steps.release.outputs.notes }}
           body: |
             ## NuGet packages
 
