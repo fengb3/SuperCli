@@ -51,9 +51,9 @@ public static class CliApplicationBuilderEmitter
         var parseOptions = globalOptions == null ? "" : $$"""
             var globalOpts = services.GetRequiredService<global::{{globalOptions.ContainingType}}>();
             var parser = _plugins == null ? null : new GlobalOptionsParser();
-            remaining = parser == null
-                ? GlobalOptionsParser.ParseAndStrip(remaining, globalOpts)
-                : parser.ParseProvided(remaining, globalOpts);
+            kept = parser == null
+                ? GlobalOptionsParser.ParseAndStrip(remaining.AsSpan(0, kept), globalOpts)
+                : parser.ParseProvided(remaining.AsSpan(0, kept), globalOpts);
             """;
         var validate = globalOptions == null ? "null" : "() => parser!.ValidateRequired(globalOpts)";
 
@@ -163,14 +163,18 @@ public static class CliApplicationBuilderEmitter
                     string[] args, CancellationToken token)
                 {
                     var context = services.GetRequiredService<CommandExecuteContext>();
-                    var remaining = OutputOptionsParser.ParseAndStrip(args, context, _plugins, out int end);
+                    // Filters can mutate or retain Arguments. Compact only this invocation's copy.
+                    var remaining = args[..];
+                    int kept = OutputOptionsParser.ParseAndStrip(remaining, context, _plugins, out int end);
                     {{parseOptions.Replace("\n", "\n        ")}}
-                    // Preserve the separator and the untouched tail for filters, commands and plugins.
-                    if (end < args.Length)
+                    // The separator and tail start at the original end, even after both passes.
+                    if (kept != end)
                     {
-                        int offset = remaining.Length;
-                        global::System.Array.Resize(ref remaining, offset + args.Length - end);
-                        global::System.Array.Copy(args, end, remaining, offset, args.Length - end);
+                        int tail = remaining.Length - end;
+                        var compact = new string[kept + tail];
+                        global::System.Array.Copy(remaining, compact, kept);
+                        if (tail != 0) global::System.Array.Copy(remaining, end, compact, kept, tail);
+                        remaining = compact;
                     }
                     if (_plugins != null)
                         return run.DispatchAsync(services, context, remaining, token, {{validate}});

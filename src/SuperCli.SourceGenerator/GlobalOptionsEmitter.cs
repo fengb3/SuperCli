@@ -12,7 +12,7 @@ namespace SuperCli.SourceGenerator;
 /// <para>
 /// 生成按调用解析全局选项的 <c>GlobalOptionsParser</c>，包含：
 /// <list type="number">
-///   <item><c>ParseAndStrip</c> — 从 args 中提取全局选项值并返回剩余参数</item>
+///   <item><c>ParseAndStrip</c> — 提取全局选项，在调用私有的参数区间内原地压缩并返回保留的长度</item>
 ///   <item><c>GlobalOptionsHelpText</c> — 帮助文本常量</item>
 /// </list>
 /// </para>
@@ -60,8 +60,8 @@ public static class GlobalOptionsEmitter
         cls.Method(m =>
         {
             m.WithName("ParseAndStrip")
-             .WithReturnType("string[]")
-             .WithParameters("string[] args", $"{optsType} opts")
+             .WithReturnType("int")
+             .WithParameters("Span<string> args", $"{optsType} opts")
              .WithKeyword("public")
              .WithKeyword("static");
             // The original static dispatcher accepted the current value of a non-nullable
@@ -69,19 +69,19 @@ public static class GlobalOptionsEmitter
             var legacyDefaults = string.Join(", ", valueOptions.Select(o => $"_provided{o.PropertyName} = true"));
             var initializer = valueOptions.Length == 0 ? "()" : $" {{ {legacyDefaults} }}";
             m.AppendLine($"var parser = new GlobalOptionsParser{initializer};");
-            m.AppendLine("var remaining = parser.ParseProvided(args, opts);");
+            m.AppendLine("int kept = parser.ParseProvided(args, opts);");
             m.AppendLine("parser.ValidateRequired(opts);");
-            m.AppendLine("return remaining;");
+            m.AppendLine("return kept;");
         });
 
         cls.Method(m =>
         {
             m.WithName("ParseProvided")
-             .WithReturnType("string[]")
-             .WithParameters("string[] args", $"{optsType} opts")
+             .WithReturnType("int")
+             .WithParameters("Span<string> args", $"{optsType} opts")
              .WithKeyword("public");
 
-            m.AppendLine("var remaining = new List<string>();");
+            m.AppendLine("int kept = 0;");
 
             // Reset all options to defaults
             foreach (var opt in model.Options)
@@ -108,13 +108,14 @@ public static class GlobalOptionsEmitter
 
             // default: keep the arg
             m.AppendLine("        default:");
-            m.AppendLine("            remaining.Add(args[i]);");
+            m.AppendLine("            if (kept != i) args[kept] = args[i];");
+            m.AppendLine("            kept++;");
             m.AppendLine("            break;");
             m.AppendLine("    }");
             m.AppendLine("}");
 
             m.AppendLine();
-            m.AppendLine("return remaining.ToArray();");
+            m.AppendLine("return kept;");
         });
         cls.Method(m =>
         {

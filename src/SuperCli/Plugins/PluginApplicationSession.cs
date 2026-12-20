@@ -11,16 +11,17 @@ namespace SuperCli.Plugins;
 public sealed class PluginApplicationSession : IAsyncDisposable
 {
     private readonly ServiceProvider root;
-    private readonly ConcurrentDictionary<string, Lazy<Connection>> connections = new(StringComparer.Ordinal);
+    private ConcurrentDictionary<string, Lazy<Connection>>? connections;
     private readonly object gate = new();
-    private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? drained;
     private TaskCompletionSource? closed;
     private int active;
-    private readonly ScopeDirectory scopes;
+    private volatile ScopeDirectory? scopes;
+    private BindingWaitGraph? bindingWaits;
     private readonly bool validateScopes;
     private readonly Func<PluginRegistration, Endpoint, HostOffers, Endpoint> connect;
     internal RegisteredServices HostServices { get; }
-    internal BindingWaitGraph BindingWaits { get; } = new();
+    internal BindingWaitGraph BindingWaits => LazyInitializer.EnsureInitialized(ref bindingWaits, static () => new());
     internal PluginRegistration[] Providers { get; }
     public IServiceProvider Services => root;
     public PluginCommandTree? Commands { get; }
@@ -33,18 +34,39 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         HostServices = hostServices;
         this.connect = connect ?? NativePluginExecutor.Connect;
         validateScopes = options?.ValidateScopes == true;
-        scopes = new() { Application = this };
         Commands = commands == null ? null : new PluginCommandTree(commands, providers, this);
+
+        // BuildServiceProvider snapshots descriptors. Only plugin imports need a writable copy.
+        if (providers.Length == 0 && registrations is IServiceCollection services)
+        {
+            root = services.BuildServiceProvider(options ?? new());
+            return;
+        }
+
         IServiceCollection snapshot = new ServiceCollection();
         foreach (var descriptor in registrations) snapshot.Add(descriptor);
         foreach (var provider in providers.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal))
         {
             var offers = provider.Manifest.Exports.Select(e => new Offer(e.ContractId, e.Fingerprint, e.ExportId, e.Key, e.Name, e.Lifetime));
             hostServices.AddImports(snapshot, offers, (sp, import, offer) =>
-                new(scopes.Find(sp), () => GetConnection(provider).Channel, import, offer, provider.Manifest.Id));
+                new(Scopes.Find(sp), () => GetConnection(provider).Channel, import, offer, provider.Manifest.Id));
         }
         root = snapshot.BuildServiceProvider(options ?? new());
-        scopes.AttachRoot(root);
+    }
+
+    // Ordinary local runs own their DI scopes directly. Publish the directory only
+    // after the root is attached, even if several admitted runs race to open it.
+    private ScopeDirectory Scopes => scopes ?? InitializeScopes();
+
+    private ScopeDirectory InitializeScopes()
+    {
+        lock (gate)
+        {
+            if (scopes != null) return scopes;
+            var directory = new ScopeDirectory { Application = this };
+            directory.AttachRoot(root);
+            return scopes = directory;
+        }
     }
 
     public static IDisposable EnterLocalCommand(IServiceProvider services) => new PluginCallChain(services);
@@ -52,13 +74,13 @@ public sealed class PluginApplicationSession : IAsyncDisposable
     public PluginServiceScope CreateAsyncScope()
     {
         using var admission = EnterRun();
-        return scopes.Create();
+        return Scopes.Create();
     }
 
     public Run EnterRun() => EnterUse(false);
 
     internal PluginServiceScope? BorrowCommandScope(IServiceProvider provider) =>
-        scopes.Owns(provider) ? null : new(scopes, provider, null, 0);
+        Scopes.Owns(provider) ? null : new(Scopes, provider, null, 0);
 
     internal Run EnterUse(bool nested)
     {
@@ -74,7 +96,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
     {
         private PluginApplicationSession? session;
         internal Run(PluginApplicationSession owner) => session = owner;
-        public PluginServiceScope CreateAsyncScope() => session!.scopes.Create();
+        public PluginServiceScope CreateAsyncScope() => session!.Scopes.Create();
 
         public Task<int> DispatchAsync(IServiceProvider services, CommandExecuteContext context,
             string[] args, CancellationToken token, Action? validateRequired) =>
@@ -84,17 +106,18 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         {
             if (Interlocked.Exchange(ref session, null) is not { } app) return;
             lock (app.gate)
-                if (--app.active == 0 && app.closed != null) app.drained.TrySetResult();
+                if (--app.active == 0) app.drained?.TrySetResult();
         }
     }
 
     internal Connection GetConnection(PluginRegistration plugin)
     {
-        var entry = connections.GetOrAdd(plugin.Manifest.Id, _ => new Lazy<Connection>(() => new Connection(this, plugin)));
+        var cache = LazyInitializer.EnsureInitialized(ref connections, static () => new(StringComparer.Ordinal));
+        var entry = cache.GetOrAdd(plugin.Manifest.Id, _ => new Lazy<Connection>(() => new Connection(this, plugin)));
         try { return entry.Value; }
         catch
         {
-            connections.TryRemove(new KeyValuePair<string, Lazy<Connection>>(plugin.Manifest.Id, entry));
+            cache.TryRemove(new KeyValuePair<string, Lazy<Connection>>(plugin.Manifest.Id, entry));
             throw;
         }
     }
@@ -110,7 +133,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         {
             hasServiceContracts = plugin.Manifest.Imports.Length != 0 || plugin.Manifest.Exports.Length != 0;
             var offers = session.HostServices.Offers(plugin.Manifest.Imports.Select(i => i.ContractId));
-            scopes = session.scopes;
+            scopes = session.Scopes;
             var local = new ServiceEndpoint(session.HostServices, scopes.Root, offers.Select(o => new BindRequest(o.ContractId, o.Fingerprint, o.ExportId)));
             host = offers.Length == 0 ? local.Publish() : HostCallAdmission.Publish(local);
             try { Channel = new(local, () => host, session.connect(plugin, host, new(offers, session.validateScopes))); }
@@ -159,7 +182,7 @@ public sealed class PluginApplicationSession : IAsyncDisposable
         {
             if (closed != null) return new(closed.Task);
             closed = completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (active == 0) drained.TrySetResult();
+            if (active != 0) drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         _ = DisposeAfterRunsAsync(completion);
         return new(completion.Task);
@@ -167,21 +190,34 @@ public sealed class PluginApplicationSession : IAsyncDisposable
 
     private async Task DisposeAfterRunsAsync(TaskCompletionSource completion)
     {
-        var errors = new List<Exception>();
-        await drained.Task.ConfigureAwait(false);
-        foreach (var scope in scopes.Children)
+        if (drained != null) await drained.Task.ConfigureAwait(false);
+        List<Exception>? errors = null;
+        // An admitted run can create the first scope while shutdown waits for it.
+        var directory = scopes;
+        if (directory != null)
         {
-            try { await scope.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex) { errors.Add(ex); }
+            foreach (var scope in directory.Children)
+            {
+                try { await scope.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex) { (errors ??= []).Add(ex); }
+            }
         }
-        foreach (var entry in connections.Values)
+        if (connections != null)
         {
-            try { if (entry.IsValueCreated) entry.Value.Dispose(); }
-            catch (Exception ex) { errors.Add(ex); }
+            foreach (var entry in connections.Values)
+            {
+                try { if (entry.IsValueCreated) entry.Value.Dispose(); }
+                catch (Exception ex) { (errors ??= []).Add(ex); }
+            }
         }
-        try { await scopes.Root.DisposeAsync().ConfigureAwait(false); await root.DisposeAsync().ConfigureAwait(false); }
-        catch (Exception ex) { errors.Add(ex); }
-        if (errors.Count == 0) completion.TrySetResult();
+        if (directory != null)
+        {
+            try { await directory.Root.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { (errors ??= []).Add(ex); }
+        }
+        try { await root.DisposeAsync().ConfigureAwait(false); }
+        catch (Exception ex) { (errors ??= []).Add(ex); }
+        if (errors == null) completion.TrySetResult();
         else completion.TrySetException(errors);
     }
 }

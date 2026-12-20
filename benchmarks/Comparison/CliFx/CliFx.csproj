@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>CliFxProbe</AssemblyName>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <PublishAot Condition="'$(ProbeAot)' == 'true'">true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- CliFx 3.1's generator requires a newer compiler than the .NET 10 SDK ships. -->
+    <PackageReference Include="CliFx" Version="3.0.1" />
+  </ItemGroup>
+</Project>

@@ -225,16 +225,16 @@ internal static class CommandCatalogEmitter
         {
             var names = Literal(option.CliName);
             if (option.ShortName != null) names += " or " + Literal(option.ShortName);
-            options.Add($"case {names}: {(option.IsFlag ? "" : "if (++i == prefix.Count) return false; ")}continue;");
+            options.Add($"case {names}: {(option.IsFlag ? "" : "if (++i == prefix.Length) return false; ")}continue;");
         }
         return $$"""
-            internal static bool IsLiteralSeparator(global::System.Collections.Generic.List<string> prefix,
+            internal static bool IsLiteralSeparator(global::System.ReadOnlySpan<string> prefix,
                 global::SuperCli.Plugins.PluginCommandTree? plugins)
             {
                 {{(prefixes.Count == 0 ? "if (plugins == null) return false;" : "")}}
                 // --output is already stripped. Skip global options without binding or validating them.
                 var path = new global::System.Collections.Generic.List<string>();
-                for (int i = 0; i < prefix.Count; i++)
+                for (int i = 0; i < prefix.Length; i++)
                 {
                     switch (prefix[i])
                     {

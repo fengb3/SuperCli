@@ -302,6 +302,9 @@ public sealed class CommandClassModel
     /// </summary>
     public List<string> ClassFilters { get; set; } = [];
 
+    internal bool HasUserFilters(CommandMethodModel method) =>
+        ClassFilters.Count != 0 || method.Filters.Count != 0;
+
     /// <summary>
     /// 命令类的摘要描述，来自 XML 文档注释中的 <c>&lt;summary&gt;</c> 元素。
     /// </summary>

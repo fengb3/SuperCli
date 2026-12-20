@@ -38,6 +38,9 @@ public sealed class PluginServiceCatalog(string providerId, PluginServiceCatalog
     internal RegisteredServices Reconcile(IServiceCollection services)
     {
         var actual = ServiceRegistration.GetDeclarations(services);
+        if (Imports.Length == 0 && Exports.Length == 0 && actual.Imports.IsEmpty && actual.Exports.IsEmpty)
+            return new(this, []);
+
         var expectedImports = Imports.ToDictionary(i => i.Contract);
         foreach (var type in actual.Imports)
             if (!expectedImports.Remove(type)) throw Mismatch(Identity(type));

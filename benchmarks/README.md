@@ -7,7 +7,10 @@ measurement tools out of the process startup tests.
 
 See the [initial measurements](BASELINE.md) after the P0 fixes, the
 [one-shot comparison](RUN_ONCE.md) for generated direct calls, and the
-[full host comparison](FULL_HOST.md) for context reuse and local DI scopes.
+[full host comparison](FULL_HOST.md) for context reuse, local DI scopes and
+host construction. The optional [framework comparison](Comparison/README.md)
+uses a separate, smaller command tree and installs its dependencies only
+when you build those projects.
 
 ## Check the workloads
 
@@ -15,8 +18,9 @@ See the [initial measurements](BASELINE.md) after the P0 fixes, the
 dotnet run -c Release --project benchmarks/SuperCli.Benchmarks -- --verify
 ```
 
-Verification runs the six cases below twice on the same application. It also
-checks the one-shot workloads through both entry points. Each measured invocation
+Verification runs the seven cases below twice on the same application and checks
+that the input arrays remain unchanged. It also checks the one-shot workloads
+through both entry points. Each measured invocation
 checks its exit code. No command writes to the console or loads plugins. All
 scenarios share the same command tree.
 
@@ -28,8 +32,9 @@ scenarios share the same command tree.
 | Singleton | `injected run` | 7 | One singleton constructor dependency |
 | Scoped | `injected run` | 7 | Same command and service, scoped lifetime |
 | Filter | `probe filtered` | 7 | One user filter increments the command's exit code from 6 to 7 |
+| OutputAndTail | `probe --output markdown run` | 7 | Strip the format and keep `-- --help --output bad` after the command arguments |
 
-The last four cases use `--str "hello world" --number 13 --flag`. Argument arrays
+The last five cases use `--str "hello world" --number 13 --flag`. Argument arrays
 are prepared outside the timed operation. Only the two injection cases register a
 business service.
 

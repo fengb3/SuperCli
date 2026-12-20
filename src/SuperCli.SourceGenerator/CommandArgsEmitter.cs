@@ -10,9 +10,8 @@ namespace SuperCli.SourceGenerator;
 /// <summary>
 /// 为每个命令方法生成 Args 参数类和 ParseArgsFilter。
 /// <para>
-/// Args 类包含每个参数对应的字段；ParseArgsFilter 实现 <c>ICommandFilter</c>，
-/// 在 filter 链最内层执行，负责从命令行参数解析值并填充到 Args 实例，
-/// 存入 <c>context.ParsedArgs</c>。
+/// 参数绑定器将解析结果存入 <c>context.ParsedArgs</c>。
+/// 有用户过滤器时，通过 <c>ICommandFilter</c> 在过滤器链最内层执行绑定。
 /// </para>
 /// </summary>
 public static class CommandArgsEmitter
@@ -67,15 +66,25 @@ public static class CommandArgsEmitter
                     // 生成 ParseArgsFilter 类
                     ns.Class(cls =>
                     {
+                        var filtered = model.HasUserFilters(method);
                         cls.WithName($"ParseArgsFilter__{sanitizedId}")
                            .WithKeyword("internal")
-                           .WithKeyword("sealed");
-
-                        // 实现 ICommandFilter
-                        cls.Inherit("global::SuperCli.ICommandFilter");
+                           .WithKeyword(filtered ? "sealed" : "static");
 
                         var direct = allowDirect && method.CanRunDirectly;
-                        cls.Method(m => EmitParseArgsHandleAsync(m, sanitizedId, nonExcludedParams, direct));
+                        cls.Method(m => EmitBindIntoContext(m, sanitizedId, nonExcludedParams, direct));
+                        if (filtered)
+                        {
+                            cls.Inherit("global::SuperCli.ICommandFilter");
+                            cls.Method(m =>
+                            {
+                                m.WithName("HandleAsync").WithReturnType("Task")
+                                 .WithParameters("CommandExecuteContext context", "Func<CommandExecuteContext, Task> next")
+                                 .WithKeyword("public");
+                                m.AppendLine("BindIntoContext(context);");
+                                m.AppendLine("return next(context);");
+                            });
+                        }
                         if (direct)
                         {
                             if (nonExcludedParams.Count != 0)
@@ -91,20 +100,19 @@ public static class CommandArgsEmitter
     }
 
     /// <summary>
-    /// 生成 ParseArgsFilter 的 HandleAsync 方法。
+    /// 生成共享的参数绑定方法，供无过滤器的命令直接调用。
     /// </summary>
-    private static void EmitParseArgsHandleAsync(
+    private static void EmitBindIntoContext(
         MethodOption m,
         string sanitizedId,
         List<ParameterModel> nonExcludedParams,
         bool direct)
     {
-        m.WithName("HandleAsync")
-         .WithReturnType("Task")
-         .WithParameters(
-             "CommandExecuteContext context",
-             "Func<CommandExecuteContext, Task> next")
-         .WithKeyword("public");
+        m.WithName("BindIntoContext")
+         .WithReturnType("void")
+         .WithParameters("CommandExecuteContext context")
+         .WithKeyword("internal")
+         .WithKeyword("static");
 
         if (nonExcludedParams.Count != 0)
         {
@@ -125,7 +133,6 @@ public static class CommandArgsEmitter
             return $"arg{i}{suffix}";
         }));
         m.AppendLine($"context.ParsedArgs = new Args__{sanitizedId}({ctorArgs});");
-        m.AppendLine("return next(context);");
     }
 
     private static void EmitSharedBinder(MethodOption m, List<ParameterModel> parameters)

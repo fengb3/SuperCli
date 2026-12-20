@@ -229,8 +229,12 @@ internal partial class MyCommand
 ### Execution Order
 
 ```
-Class-level filters → Method-level filters → ParseArgsFilter → Command method
+Class-level filters → Method-level filters → Argument binding → Command method
 ```
+
+When there are no user filters, the generated host binds arguments and calls
+the command without building a chain of delegates. Both paths populate
+`ParsedArgs` before invoking the command.
 
 ### CommandExecuteContext
 
@@ -239,7 +243,7 @@ The context object carries:
 | Property | Description |
 |---|---|
 | `CommandName` | The routed command path |
-| `Arguments` | Raw CLI arguments |
+| `Arguments` | Per-call copy after framework options are stripped. Filters can edit this array without changing the caller's input. |
 | `CommandDepth` | How deep in the command tree |
 | `CancellationToken` | Cancelled on `Ctrl+C` |
 | `ParsedArgs` | The parsed argument object |

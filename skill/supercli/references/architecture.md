@@ -59,8 +59,11 @@ keeps the invocation scope registered with the plugin session. Public
 The full host runs these stages in order.
 
 ```
-Class-level filters  →  Method-level filters  →  ParseArgsFilter  →  Command method
+Class-level filters  →  Method-level filters  →  Argument binding  →  Command method
 ```
 
-`ParseArgsFilter` parses CLI tokens into the command's args object; it is always the innermost
-filter, just before your method runs. See [filters.md](filters.md).
+With user filters, `ParseArgsFilter` binds the arguments when the innermost
+filter calls `next`. Without user filters the generated pipeline calls the
+binder directly. Both paths set `ParsedArgs` before invoking the method.
+The host strips output and global options from a private argument array
+so edits by a filter stay local to the invocation. See [filters.md](filters.md).

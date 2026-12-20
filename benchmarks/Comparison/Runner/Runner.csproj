@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <ProjectReference Include="../Caf/Caf.csproj" />
+    <ProjectReference Include="../CliFx/CliFx.csproj" />
+    <ProjectReference Include="../SuperCliProbe/SuperCliProbe.csproj" />
+    <ProjectReference Include="../SystemCommandLine/SystemCommandLine.csproj" />
+  </ItemGroup>
+</Project>

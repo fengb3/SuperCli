@@ -7,12 +7,13 @@ param(
     [string]$RunOnceAotPath,
     [ValidateRange(1, 100000)][int]$Iterations = 20,
     [ValidateRange(0, 100000)][int]$Warmup = 3,
-    [string]$Output = (Join-Path $PSScriptRoot '../artifacts/benchmarks/startup.csv')
+    [string]$Output = (Join-Path $PSScriptRoot '../artifacts/benchmarks/startup.csv'),
+    [System.Collections.IDictionary]$Executables = @{}
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (!$JitPath -and !$AotPath -and !$RunOnceJitPath -and !$RunOnceAotPath) {
+if (!$JitPath -and !$AotPath -and !$RunOnceJitPath -and !$RunOnceAotPath -and !$Executables.Count) {
     throw 'Supply at least one published executable.'
 }
 
@@ -36,6 +37,9 @@ if ($IsWindows -and !('SuperCliBenchmarks.Memory' -as [type])) {
 }
 
 $targets = [ordered]@{ JIT = $JitPath; AOT = $AotPath; RunOnceJIT = $RunOnceJitPath; RunOnceAOT = $RunOnceAotPath }
+foreach ($entry in $Executables.GetEnumerator()) {
+    $targets.Add($entry.Key, $entry.Value)
+}
 $cases = foreach ($target in $targets.GetEnumerator()) {
     if (!$target.Value) { continue }
     $exe = (Resolve-Path -LiteralPath $target.Value).ProviderPath

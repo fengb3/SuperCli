@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <PublishAot Condition="'$(ProbeAot)' == 'true'">true</PublishAot>
+    <DefineConstants Condition="'$(ProbeRunOnce)' == 'true'">$(DefineConstants);PROBE_RUN_ONCE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/SuperCli/SuperCli.csproj" />
+    <ProjectReference Include="../../../src/SuperCli.SourceGenerator/SuperCli.SourceGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

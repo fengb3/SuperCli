@@ -12,8 +12,8 @@ internal sealed class PluginRegistry
         : StringComparer.Ordinal;
 
     private readonly object gate = new();
-    private readonly Dictionary<string, PluginRegistration> registrations = new(PathComparer);
-    private bool isEnabled;
+    // Loading even an empty directory enables plugin routing.
+    private Dictionary<string, PluginRegistration>? registrations;
 
     internal bool IsEnabled
     {
@@ -21,7 +21,7 @@ internal sealed class PluginRegistry
         {
             lock (gate)
             {
-                return isEnabled;
+                return registrations != null;
             }
         }
     }
@@ -31,12 +31,11 @@ internal sealed class PluginRegistry
         var batch = ReadBatch(path);
         lock (gate)
         {
+            registrations ??= new(PathComparer);
             foreach (var plugin in batch)
             {
                 registrations.TryAdd(plugin.ManifestPath, plugin);
             }
-
-            isEnabled = true;
         }
     }
 
@@ -46,7 +45,8 @@ internal sealed class PluginRegistry
     {
         lock (gate)
         {
-            enabled = isEnabled;
+            enabled = registrations != null;
+            if (registrations is not { Count: > 0 }) return [];
             return registrations.Values.OrderBy(p => p.Manifest.Id, StringComparer.Ordinal).ToArray();
         }
     }

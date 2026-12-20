@@ -30,7 +30,7 @@ public class CliApplicationBuilder
     {
         var providers = Plugins.Snapshot(out var enabled);
         var registered = catalog.Reconcile(Services);
-        var registrations = Services.Select(descriptor => enabled ? forRun(descriptor) : descriptor);
+        var registrations = enabled ? Services.Select(forRun) : Services;
         return new PluginApplicationSession(enabled ? createHostCatalog() : null, providers, registered, registrations, options);
     }
 

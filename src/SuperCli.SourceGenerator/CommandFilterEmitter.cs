@@ -74,9 +74,6 @@ public static class CommandFilterEmitter
     {
         var sanitizedId = method.Id;
 
-        // 合并类级 + 方法级 filters（类级在前）
-        var userFilters = model.ClassFilters.Concat(method.Filters).ToList();
-
         m.WithName($"LoadFiltersAndCall_{sanitizedId}")
          .WithReturnType("async Task<int>")
          .WithParameters(
@@ -85,7 +82,19 @@ public static class CommandFilterEmitter
          .WithKeyword("public")
          .WithKeyword("static");
 
+        var activate = $"var instance = ResolveForCommand<global::{model.ContainingType}>(sp, context);";
+        if (!model.HasUserFilters(method))
+        {
+            // 保留原来的激活顺序和 ParsedArgs，省去解析过滤器实例和捕获委托。
+            m.AppendLine(activate);
+            m.AppendLine($"ParseArgsFilter__{sanitizedId}.BindIntoContext(context);");
+            m.AppendLine($"await instance.ParseCommandArgsAndCall_{sanitizedId}(context, sp);");
+            m.AppendLine("return context.ExitCode;");
+            return;
+        }
+
         // Step 1: 从 DI 获取用户 filter 实例
+        var userFilters = model.ClassFilters.Concat(method.Filters).ToList();
         for (int i = 0; i < userFilters.Count; i++)
         {
             m.AppendLine($"var filter{i} = ResolveForCommand<global::{userFilters[i]}>(sp, context);");
@@ -95,7 +104,7 @@ public static class CommandFilterEmitter
         m.AppendLine($"var filter_parse_args = new ParseArgsFilter__{sanitizedId}();");
 
         // Step 3: 从 DI 获取命令实例
-        m.AppendLine($"var instance = ResolveForCommand<global::{model.ContainingType}>(sp, context);");
+        m.AppendLine(activate);
 
         // Step 4: 构建 filter 调用链
         m.AppendLine();

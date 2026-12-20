@@ -10,10 +10,10 @@ public sealed class PluginServiceScope : IAsyncDisposable
 {
     private readonly ScopeDirectory directory;
     private readonly AsyncServiceScope? container;
-    private readonly ConcurrentDictionary<ServiceChannel, Lazy<ScopePair>> pairs = new();
+    private ConcurrentDictionary<ServiceChannel, Lazy<ScopePair>>? pairs;
     private readonly object gate = new();
-    private readonly Dictionary<ulong, int> chains = [];
-    private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Dictionary<ulong, int>? chains;
+    private TaskCompletionSource? drained;
     private TaskCompletionSource? closed;
 
     public IServiceProvider ServiceProvider { get; }
@@ -33,7 +33,8 @@ public sealed class PluginServiceScope : IAsyncDisposable
     {
         lock (gate)
         {
-            ObjectDisposedException.ThrowIf(closed != null && !chains.ContainsKey(chain), this);
+            ObjectDisposedException.ThrowIf(closed != null && chains?.ContainsKey(chain) != true, this);
+            chains ??= [];
             chains[chain] = chains.GetValueOrDefault(chain) + 1;
         }
         return new Admission(this, chain);
@@ -41,12 +42,12 @@ public sealed class PluginServiceScope : IAsyncDisposable
 
     internal void CheckOpen(ulong chain)
     {
-        lock (gate) ObjectDisposedException.ThrowIf(closed != null && !chains.ContainsKey(chain), this);
+        lock (gate) ObjectDisposedException.ThrowIf(closed != null && chains?.ContainsKey(chain) != true, this);
     }
 
     internal bool ContainsChain(ulong chain)
     {
-        lock (gate) return chains.ContainsKey(chain);
+        lock (gate) return chains?.ContainsKey(chain) == true;
     }
 
     private sealed class Admission(PluginServiceScope scope, ulong chain) : IDisposable
@@ -55,8 +56,9 @@ public sealed class PluginServiceScope : IAsyncDisposable
         {
             lock (scope.gate)
             {
-                if (--scope.chains[chain] == 0) scope.chains.Remove(chain);
-                if (scope.closed != null && scope.chains.Count == 0) scope.drained.TrySetResult();
+                var chains = scope.chains!;
+                if (--chains[chain] == 0) chains.Remove(chain);
+                if (chains.Count == 0) scope.drained?.TrySetResult();
             }
         }
     }
@@ -65,11 +67,12 @@ public sealed class PluginServiceScope : IAsyncDisposable
     {
         if (IsRoot) return default;
         if (PeerScope != 0) return new(channel.Local.FindPeerScope(PeerScope), PeerScope);
-        var lazy = pairs.GetOrAdd(channel, c => new(() => c.Open(this)));
+        var cache = LazyInitializer.EnsureInitialized(ref pairs, static () => new());
+        var lazy = cache.GetOrAdd(channel, c => new(() => c.Open(this)));
         try { return lazy.Value; }
         catch
         {
-            pairs.TryRemove(new KeyValuePair<ServiceChannel, Lazy<ScopePair>>(channel, lazy));
+            cache.TryRemove(new KeyValuePair<ServiceChannel, Lazy<ScopePair>>(channel, lazy));
             throw;
         }
     }
@@ -81,7 +84,7 @@ public sealed class PluginServiceScope : IAsyncDisposable
         {
             if (closed != null) return new(closed.Task);
             closed = completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (chains.Count == 0) drained.TrySetResult();
+            if (chains is { Count: > 0 }) drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         _ = CloseAsync(completion);
         return new(completion.Task);
@@ -89,17 +92,20 @@ public sealed class PluginServiceScope : IAsyncDisposable
 
     private async Task CloseAsync(TaskCompletionSource completion)
     {
-        await drained.Task.ConfigureAwait(false);
-        List<Exception> errors = [];
-        foreach (var (channel, pair) in pairs)
+        if (drained != null) await drained.Task.ConfigureAwait(false);
+        List<Exception>? errors = null;
+        if (pairs != null)
         {
-            try { if (pair.IsValueCreated) channel.Close(pair.Value); }
-            catch (Exception ex) { errors.Add(ex); }
+            foreach (var (channel, pair) in pairs)
+            {
+                try { if (pair.IsValueCreated) channel.Close(pair.Value); }
+                catch (Exception ex) { (errors ??= []).Add(ex); }
+            }
         }
         try { if (container.HasValue) await container.Value.DisposeAsync().ConfigureAwait(false); }
-        catch (Exception ex) { errors.Add(ex); }
+        catch (Exception ex) { (errors ??= []).Add(ex); }
         directory.Remove(this);
-        if (errors.Count == 0) completion.SetResult();
+        if (errors == null) completion.SetResult();
         else completion.SetException(errors);
     }
 }
