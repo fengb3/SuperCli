@@ -30,9 +30,9 @@ internal static class PluginExportEmitter
                     var services = new ServiceCollection();
                     {{string.Join("\n        ", registrations)}}
                     services.AddScoped<CommandExecuteContext>();
-                    services.AddScoped<IOutputFormatter, OutputFormatterImpl>();
+                    GeneratedOutput.Register(services);
                     Configure(services);
-                    return PluginInvocation.CreateEndpoint(services, GeneratedServiceCatalog.Create(), PluginCatalog.CatalogId, host, offers, PluginCatalog.ResolveCommand);
+                    return PluginInvocation.CreateEndpoint(services, GeneratedServiceCatalog.Create(), PluginCatalog.CatalogId, host, offers, PluginCatalog.ResolveCommand, PluginCatalog.OutputFormats);
                 }
             }
 

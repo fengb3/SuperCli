@@ -1,5 +1,4 @@
 using System.Text.Json;
-using SuperCli;
 using SuperCli.Attributes;
 
 namespace SuperCli.Demo;
@@ -7,9 +6,8 @@ namespace SuperCli.Demo;
 /// <summary>
 /// A record whose <see cref="Fields"/> is an opaque JSON payload (<see cref="JsonElement"/>).
 /// Exercises the raw-JSON passthrough support for dynamic / polytype fields (e.g. bitable records),
-/// which no static [Output] shape could otherwise carry.
+/// whose shape may differ from record to record.
 /// </summary>
-[Output]
 public class RecordInfo
 {
     public string RecordId { get; set; } = "";
@@ -19,10 +17,9 @@ public class RecordInfo
 }
 
 /// <summary>
-/// A page of records — mixes scalar props, a nullable scalar, and a collection of <c>[Output]</c>
+/// A page of records — mixes scalar props, a nullable scalar, and a collection of
 /// records that themselves contain a <see cref="JsonElement"/> property.
 /// </summary>
-[Output]
 public class RecordPage
 {
     public bool HasMore { get; set; }
@@ -31,18 +28,16 @@ public class RecordPage
 }
 
 /// <summary>
-/// Demonstrates raw-JSON (<see cref="JsonElement"/>) passthrough in <c>[Output]</c> types.
+/// Demonstrates raw-JSON (<see cref="JsonElement"/>) passthrough in command results.
 /// Run with "record list --output json" or "record list --output markdown".
 /// </summary>
 [Command("record")]
 internal partial class RecordCommand
 {
-    private readonly IOutputFormatter _formatter;
     private readonly MyGlobalOptions _options;
 
-    public RecordCommand(IOutputFormatter formatter, MyGlobalOptions options)
+    public RecordCommand(MyGlobalOptions options)
     {
-        _formatter = formatter;
         _options = options;
     }
 
@@ -53,7 +48,7 @@ internal partial class RecordCommand
     /// <param name="pageSize">Maximum records to return. Overrides the global default page size.</param>
     /// <example>record list --output json</example>
     [Command("list")]
-    public void List(int? pageSize = null)
+    public List<RecordInfo> List(int? pageSize = null)
     {
         var records = new List<RecordInfo>
         {
@@ -75,7 +70,7 @@ internal partial class RecordCommand
         };
 
         var limit = pageSize ?? _options.DefaultPageSize ?? records.Count;
-        Console.WriteLine(_formatter.Serialize(records.Take(limit).ToList()));
+        return records.Take(limit).ToList();
     }
 
     /// <summary>
@@ -83,9 +78,9 @@ internal partial class RecordCommand
     /// </summary>
     /// <example>record page --output markdown</example>
     [Command("page")]
-    public void Page()
+    public RecordPage Page()
     {
-        var page = new RecordPage
+        return new RecordPage
         {
             HasMore = true,
             PageToken = "next-token",
@@ -94,7 +89,5 @@ internal partial class RecordCommand
                 new() { RecordId = "rec001", Fields = JsonDocument.Parse("""{"k":"v","n":42}""").RootElement },
             },
         };
-
-        Console.WriteLine(_formatter.Serialize(page));
     }
 }

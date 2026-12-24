@@ -217,9 +217,12 @@ public sealed class CommandMethodModel
     public string Example { get; set; } = "";
 
     /// <summary>
-    /// 方法返回类型的完全限定名称。
+    /// 命令返回的业务类型。Task 和 ValueTask 先解包，无数据时为空。
     /// </summary>
-    public string ReturnType { get; set; } = "System.Void";
+    internal ITypeSymbol? ResultType { get; set; }
+
+    /// <summary>调用命令后是否需要等待任务完成。</summary>
+    internal bool AwaitReturn { get; set; }
 
     public Location? Location { get; set; }
 }
@@ -407,163 +410,4 @@ public sealed class GlobalOptionsClassModel
     /// 该类中所有标记了 <c>[Option]</c> 特性的属性模型列表。
     /// </summary>
     public List<GlobalOptionModel> Options { get; set; } = [];
-}
-
-/// <summary>
-/// 表示一个标记了 <c>[Output]</c> 特性的类型的原始描述模型。
-/// <para>
-/// 由 <see cref="CommandGenerator"/> 扫描 <c>[Output]</c> 时构建，包含类型的完全限定名、
-/// 简单名及其公共属性列表。这些模型随后被聚合成 <see cref="OutputClosureEntry"/>
-/// 闭包（含集合变体和嵌套类型），用于生成 JSON context 与 Markdown 渲染器。
-/// </para>
-/// </summary>
-public sealed class OutputTypeModel
-{
-    /// <summary>类型的完全限定名（含 <c>global::</c> 前缀），如 <c>global::MyApp.Dtos.ServerInfo</c>。</summary>
-    public string FullyQualifiedType { get; set; } = "";
-
-    /// <summary>类型的简单名（不含命名空间），用于 Markdown 标题和生成的方法名，如 <c>ServerInfo</c>。</summary>
-    public string SimpleName { get; set; } = "";
-
-    /// <summary>类型是否为值类型（struct）。用于 null 处理。</summary>
-    public bool IsValueType { get; set; }
-
-    /// <summary>该类型的公共属性模型列表。</summary>
-    public List<OutputPropertyModel> Properties { get; set; } = [];
-
-    public Location? Location { get; set; }
-}
-
-/// <summary>
-/// 表示一个 <c>[Output]</c> 类型中单个公共属性的描述。
-/// </summary>
-public sealed class OutputPropertyModel
-{
-    public string Name { get; set; } = "";
-
-    /// <summary>属性类型的完全限定名（含 <c>global::</c> 前缀）。</summary>
-    public string FullyQualifiedType { get; set; } = "";
-
-    public SpecialType SpecialType { get; set; }
-
-    /// <summary>是否为标量类型（基本类型、string、enum、DateTime、Guid、decimal、TimeSpan 及其可空形式）。</summary>
-    public bool IsScalar { get; set; }
-
-    /// <summary>是否为枚举类型。</summary>
-    public bool IsEnum { get; set; }
-
-    /// <summary>标量属性是否为可空值类型（如 <c>int?</c>）。此时 <see cref="SpecialType"/> 为底层类型。</summary>
-    public bool IsNullableValue { get; set; }
-
-    /// <summary>是否为集合（List&lt;T&gt;、T[]、IEnumerable&lt;T&gt; 等）。</summary>
-    public bool IsCollection { get; set; }
-
-    /// <summary>集合是否为数组（决定迭代用 <c>.Length</c> 还是 <c>.Count</c>）。</summary>
-    public bool IsArray { get; set; }
-
-    /// <summary>集合元素类型的完全限定名（含 <c>global::</c> 前缀）；非集合则为空字符串。</summary>
-    public string ElementFullyQualifiedType { get; set; } = "";
-
-    /// <summary>集合元素是否为标量。仅集合属性有效（取代旧的 FQN 字符串集合，单一真值来源）。</summary>
-    public bool ElementIsScalar { get; set; }
-
-    /// <summary>集合元素的 Roslyn 特殊类型（已解包可空）。仅标量元素集合有效。</summary>
-    public SpecialType ElementSpecialType { get; set; }
-
-    /// <summary>集合元素是否为枚举。仅标量元素集合有效。</summary>
-    public bool ElementIsEnum { get; set; }
-
-    /// <summary>
-    /// 是否为原始 JSON 透传类型（<c>System.Text.Json.JsonElement</c>）。与 <see cref="IsScalar"/>/IsCollection
-    /// 平行的一类：emit 时原样写入 <c>GetRawText()</c>，保持原生 JSON 类型，零反射、AOT 安全。
-    /// </summary>
-    public bool IsRawJson { get; set; }
-
-    public string Description { get; set; } = "";
-}
-
-/// <summary>
-/// 序列化闭包成员的种类：标量（一个 <c>[Output]</c> 类型本身）或集合（该类型的 <c>List&lt;T&gt;</c>）。
-/// </summary>
-public enum OutputClosureKind
-{
-    Scalar,
-    Collection
-}
-
-/// <summary>
-/// 表示序列化闭包中一个已解析的成员——一个需要注册到 JSON context 并生成 Markdown 渲染方法的类型。
-/// <para>
-/// 闭包由所有 <c>[Output]</c> 类型及其 <c>List&lt;T&gt;</c> 集合变体、以及嵌套的 <c>[Output]</c> 属性类型构成。
-/// 闭包计算在收集完所有 <c>[Output]</c> 类型后进行（因为需要知道哪些类型是 <c>[Output]</c> 才能判定嵌套关系）。
-/// </para>
-/// </summary>
-public sealed class OutputClosureEntry
-{
-    public OutputClosureKind Kind { get; set; }
-
-    /// <summary>该闭包成员的完全限定类型名（含 <c>global::</c> 前缀）。</summary>
-    public string TypeFqn { get; set; } = "";
-
-    /// <summary>类型的简单名，用于 Markdown 标题。</summary>
-    public string SimpleName { get; set; } = "";
-
-    /// <summary>为该闭包成员生成的 Markdown 渲染方法名。</summary>
-    public string MarkdownMethodName { get; set; } = "";
-
-    /// <summary>标量类型的属性渲染信息列表（仅 <see cref="Kind"/> == <see cref="OutputClosureKind.Scalar"/> 时有效）。</summary>
-    public List<OutputClosureProperty> Properties { get; set; } = [];
-
-    /// <summary>集合成员的元素标量条目（仅 <see cref="Kind"/> == <see cref="OutputClosureKind.Collection"/> 时有效）。</summary>
-    public OutputClosureEntry? Element { get; set; }
-}
-
-/// <summary>
-/// 标量 <c>[Output]</c> 类型中单个属性的 Markdown 渲染分类信息。
-/// </summary>
-public sealed class OutputClosureProperty
-{
-    public string Name { get; set; } = "";
-
-    /// <summary>标量属性：渲染为 <c>- **Name**: value</c> 项目符号。</summary>
-    public bool IsScalar { get; set; }
-
-    /// <summary>标量属性的 Roslyn 特殊类型（用于选择 JSON 写入方法）。仅标量属性有效。</summary>
-    public SpecialType SpecialType { get; set; }
-
-    /// <summary>标量属性是否为枚举（决定 JSON 写入方式）。仅标量属性有效。</summary>
-    public bool IsEnum { get; set; }
-
-    /// <summary>标量属性是否为可空值类型（如 <c>int?</c>）。仅标量属性有效。</summary>
-    public bool IsNullableValue { get; set; }
-
-    /// <summary>集合属性（元素为 <c>[Output]</c>）：委托给集合的 Markdown 方法渲染为表格。</summary>
-    public bool IsCollection { get; set; }
-
-    /// <summary>集合属性是否为数组（决定迭代用 <c>.Length</c> 还是 <c>.Count</c>）。</summary>
-    public bool IsArray { get; set; }
-
-    /// <summary>集合属性的集合 Markdown 方法名（<see cref="IsCollection"/> 为 true 且元素为 <c>[Output]</c> 类型时有效）。</summary>
-    public string? CollectionMarkdownMethodName { get; set; }
-
-    /// <summary>集合属性的元素简单名（用于 JSON 逐元素写入器调用，如 <c>WritePortInfo</c> 的 <c>PortInfo</c>）。</summary>
-    public string? CollectionElementSimpleName { get; set; }
-
-    /// <summary>集合属性是否为标量元素集合（如 <c>List&lt;string&gt;</c>），渲染为项目符号而非表格。</summary>
-    public bool CollectionElementIsScalar { get; set; }
-
-    /// <summary>标量元素集合的元素特殊类型（已解包可空）。仅 <see cref="CollectionElementIsScalar"/> 时有效。</summary>
-    public SpecialType ElementSpecialType { get; set; }
-
-    /// <summary>标量元素集合的元素是否为枚举。仅 <see cref="CollectionElementIsScalar"/> 时有效。</summary>
-    public bool ElementIsEnum { get; set; }
-
-    /// <summary>嵌套 <c>[Output]</c> 标量属性的 Markdown 方法名（既非标量也非集合时有效）。</summary>
-    public string? NestedMarkdownMethodName { get; set; }
-
-    /// <summary>
-    /// 原始 JSON 透传属性（<c>System.Text.Json.JsonElement</c>）。JSON 直接 <c>WriteRawValue(GetRawText())</c>，
-    /// Markdown 兜底渲染 <c>GetRawText()</c>。与 <see cref="IsScalar"/>/IsCollection 平行的一类，不可塞进 IsScalar。
-    /// </summary>
-    public bool IsRawJson { get; set; }
 }

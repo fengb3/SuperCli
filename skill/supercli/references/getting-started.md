@@ -16,19 +16,16 @@ Requires .NET 10+.
 ## 2. Define a command
 
 Mark a class with `[Command]` to create a command group, and methods with `[Command]` to define
-sub-commands. Command classes must be `partial` (the generator extends them):
+sub-commands. Returning a value lets the caller select the output format.
 
 ```csharp
 using SuperCli.Attributes;
 
 [Command("calc")]
-internal partial class CalcCommand
+internal sealed class CalcCommand
 {
     [Command("add")]
-    public void Add(int x, int y)
-    {
-        Console.WriteLine($"{x} + {y} = {x + y}");
-    }
+    public int Add(int x, int y) => x + y;
 }
 ```
 
@@ -46,7 +43,7 @@ return await app.RunAsync(args);
 ```
 
 `CliApplication.CreateBuilder()` is generated per-project — it registers every `[Command]` class,
-filter, `[GlobalOptions]`, and `IOutputFormatter` into the DI container. `RunAsync(args)` returns
+filter, `[GlobalOptions]`, `IOutput` and enabled formatter implementations in DI. `RunAsync(args)` returns
 `Task<int>` (the process exit code), so `return await app.RunAsync(args);` from top-level statements
 sets the exit code.
 
@@ -60,7 +57,7 @@ Keep the builder when you need custom services, plugin loading or application re
 
 ```bash
 dotnet run -- calc add --x 1 --y 2
-# Output: 1 + 2 = 3
+# Output: 3
 ```
 
 ## Async & exit codes
@@ -69,21 +66,24 @@ Command methods may return:
 
 | Return type            | Meaning                                              |
 | ---------------------- | ---------------------------------------------------- |
-| `void`                 | Runs synchronously, exit code `0`                    |
-| `Task`                 | Async, exit code `0`                                 |
-| `int` / `Task<int>`    | Return value becomes the process exit code           |
+| `void`, `Task`, `ValueTask` | Complete without automatic output |
+| `T`, `Task<T>`, `ValueTask<T>` | Write the value once, including `int` and `bool` |
+| `IAsyncEnumerable<T>` | Write a single stream of results |
+
+The default exit code is zero. For a command whose only purpose is to report success or failure,
+set the context's exit code and return no value.
 
 ```csharp
 [Command("equal")]
-public async Task<int> Equal(int x, int y)
+public async Task Equal(int x, int y, CommandExecuteContext context)
 {
     await Task.Delay(50);
-    return x == y ? 0 : 1;
+    context.ExitCode = x == y ? 0 : 1;
 }
 ```
 
 You can also short-circuit from anywhere with `throw new CommandExitException(exitCode)` — see
-[arguments.md](arguments.md#exit-codes-and-errors).
+[arguments.md](arguments.md#exit-codes--errors).
 
 ## What to read next
 

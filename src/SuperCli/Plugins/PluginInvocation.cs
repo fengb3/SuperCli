@@ -10,6 +10,11 @@ public static class PluginInvocation
 {
     public static PluginEndpoint CreateEndpoint(IServiceCollection services, PluginServiceCatalog catalog, string catalogId,
         Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand)
+        => CreateEndpoint(services, catalog, catalogId, host, offers, resolveCommand, PluginManifest.LegacyOutputFormats);
+
+    public static PluginEndpoint CreateEndpoint(IServiceCollection services, PluginServiceCatalog catalog, string catalogId,
+        Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand,
+        string[] outputFormats)
     {
         var registered = catalog.Reconcile(services);
         if (offers.Exports.Length != 0) HostCallAdmission.Validate(host);
@@ -25,7 +30,7 @@ public static class PluginInvocation
         try
         {
             scopes.AttachRoot(root);
-            return endpoint = new CommandEndpoint(root, scopes, registered, catalogId, host, offers, resolveCommand);
+            return endpoint = new CommandEndpoint(root, scopes, registered, catalogId, host, offers, resolveCommand, outputFormats);
         }
         catch
         {
@@ -35,7 +40,8 @@ public static class PluginInvocation
     }
 
     internal sealed class CommandEndpoint(ServiceProvider root, ScopeDirectory scopes, RegisteredServices services, string catalogId,
-        Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolve)
+        Endpoint host, HostOffers offers, Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolve,
+        string[] outputFormats)
         : ServiceEndpoint(services, scopes.Root, services.Catalog.Exports.Select(e =>
             new BindRequest(e.Metadata.ContractId, e.Metadata.Fingerprint, e.Metadata.ExportId)))
     {
@@ -56,7 +62,7 @@ public static class PluginInvocation
         {
             var provider = ((PluginServiceScope)lease.ScopeValue).ServiceProvider;
             using var chain = new PluginCallChain(provider, lease);
-            return ExecuteRequest(request, PluginId, catalogId, provider, resolve,
+            return ExecuteRequest(request, PluginId, catalogId, provider, resolve, outputFormats,
                 () => call.IsCancelled(call.SinkId) != 0);
         }
     }
@@ -65,12 +71,13 @@ public static class PluginInvocation
         Task.Run(async () => await provider.DisposeAsync().ConfigureAwait(false)).GetAwaiter().GetResult();
 
     private static int ExecuteRequest(ReadOnlySpan<byte> buffer, string id, string catalogId, IServiceProvider provider,
-        Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand, Func<bool> isCancelled)
+        Func<string[], Func<IServiceProvider, CommandExecuteContext, Task<int>>?> resolveCommand, string[] outputFormats,
+        Func<bool> isCancelled)
     {
         string? commandName = null;
         try
         {
-            var request = PluginRequest.Read(buffer);
+            var request = PluginRequest.Read(buffer, outputFormats);
             commandName = string.Join(" ", request.Path);
             if (request.CatalogId != catalogId)
                 throw new PluginRequestException("Plugin catalog fingerprint does not match the request.");

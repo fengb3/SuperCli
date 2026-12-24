@@ -30,7 +30,7 @@ public sealed class PluginHostTests : IDisposable
         namespace Sample;
         [Command("calc")] public class Calculator
         {
-            [Command("number")] public int Number(int x) => x;
+            [Command("number")] public void Number(int x, SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = x;
         }
         """;
     internal const string Globals = """
@@ -60,12 +60,12 @@ public sealed class PluginHostTests : IDisposable
             }
         }
         [Command("scope"), CommandFilter<Filter>]
-        public class Commands(CommandExecuteContext ctx, Options opts, IOutputFormatter formatter)
+        public class Commands(CommandExecuteContext ctx, Options opts, IOutput output)
         {
             private static CancellationToken prior;
             [Command("show")] public void Show([Argument] string value, CancellationToken ct)
             {
-                Console.WriteLine($"{opts.Profile}/{opts.Count}/{formatter.Format}/{ctx.Items["filter"]}/{value.Length}/{ct.CanBeCanceled}/{ct == prior}");
+                Console.WriteLine($"{opts.Profile}/{opts.Count}/{output.Format}/{ctx.Items["filter"]}/{value.Length}/{ct.CanBeCanceled}/{ct == prior}");
                 prior = ct;
             }
             [Command("quiet")] public void Quiet() => throw new CommandExitException(23);
@@ -179,7 +179,7 @@ public sealed class PluginHostTests : IDisposable
                 namespace Launcher;
                 [Command("own")] public class LocalCommand
                 {
-                    [Command("run")] public int Run() => 9;
+                    [Command("run")] public void Run(SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = 9;
                 }
                 """], assemblyName: "OwnLauncher", dependencies: [library.Compilation.ToMetadataReference()]);
             var ownBuild = own.Emit(context).GetType("Sample.Entry")!.GetMethod("Build")!
@@ -199,10 +199,10 @@ public sealed class PluginHostTests : IDisposable
             [Command("scope")] public class Command(IServiceProvider provider)
             {
                 public static Func<IServiceProvider, int> Check;
-                [Command("check")] public async Task<int> Run()
+                [Command("check")] public async Task Run(SuperCli.CommandExecuteContext ctx)
                 {
                     await Task.Yield();
-                    return Check(provider);
+                    ctx.ExitCode = Check(provider);
                 }
             }
             """]).Emit();
@@ -307,7 +307,7 @@ public sealed class PluginHostTests : IDisposable
     {
         const string friend = """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Launcher")]""";
         var first = new GeneratorFixture([Local, friend], assemblyName: "CommandLibraryA");
-        var second = new GeneratorFixture([Local.Replace("=> x;", "=> x + 100;"), friend], assemblyName: "CommandLibraryB");
+        var second = new GeneratorFixture([Local.Replace("ctx.ExitCode = x;", "ctx.ExitCode = x + 100;"), friend], assemblyName: "CommandLibraryB");
         var startup = new GeneratorFixture(["""
             extern alias cmdlib;
             extern alias other;
@@ -516,7 +516,7 @@ public sealed class PluginHostTests : IDisposable
             using SuperCli;
             using SuperCli.Attributes;
             namespace Sample;
-            [Command("state")] public class State(Options options, IOutputFormatter formatter)
+            [Command("state")] public class State(Options options, IOutput output)
             {
                 private static readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 private static readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -528,7 +528,7 @@ public sealed class PluginHostTests : IDisposable
                     var parsed = ctx.ParsedArgs;
                     Started.SetResult();
                     await Resume.Task;
-                    observed = $"{ctx.CommandName}/{string.Join(",", ctx.Arguments)}/{options.Profile}/{formatter.Format}/" +
+                    observed = $"{ctx.CommandName}/{string.Join(",", ctx.Arguments)}/{options.Profile}/{output.Format}/" +
                                $"{token == ctx.CancellationToken}/{ReferenceEquals(parsed, ctx.ParsedArgs)}";
                 }
 
@@ -652,7 +652,7 @@ public sealed class PluginHostTests : IDisposable
             [Command("filter"), CommandFilter<Filter>]
             public class Commands
             {
-                [Command("run")] public int Run(int x) => x;
+                [Command("run")] public void Run(int x, CommandExecuteContext ctx) => ctx.ExitCode = x;
             }
             public class Filter : ICommandFilter
             {
@@ -771,7 +771,7 @@ public sealed class PackagedPluginHostTests(PublishedPluginFixture packages, Nat
             [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("AbiProbe")]
             [Command("local")] public class Commands
             {
-                [Command("run")] public int Run() => 17;
+                [Command("run")] public void Run(SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = 17;
             }
             """);
         var startup = Path.Combine(project, "AbiProbe.csproj");
@@ -842,10 +842,10 @@ public sealed class PackagedPluginHostTests(PublishedPluginFixture packages, Nat
 
             [Command("control")] public class Control
             {
-                [Command("release")] public int Release(string signal)
+                [Command("release")] public void Release(string signal, SuperCli.CommandExecuteContext ctx)
                 {
                     File.WriteAllText(signal + ".done", "");
-                    return 17;
+                    ctx.ExitCode = 17;
                 }
             }
             """);

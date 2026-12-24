@@ -5,6 +5,16 @@ namespace SuperCli.Benchmarks.Probe;
 
 public static class ProbeHost
 {
+    // Serial probes use a result slot so plain commands can run without context injection or stdout.
+    internal static int CommandResult;
+
+    public static int ConsumeResult(int exitCode)
+    {
+        var result = CommandResult;
+        CommandResult = 0;
+        return exitCode == 0 ? result : exitCode;
+    }
+
     public static CliApplication Build(ServiceLifetime? lifetime = null)
     {
         var builder = CliApplication.CreateBuilder();
@@ -16,10 +26,10 @@ public static class ProbeHost
     public static async Task<int> Main(string[] args)
     {
 #if PROBE_RUN_ONCE
-        if (args is not ["injected", ..]) return await CliApplication.RunOnceAsync(args);
+        if (args is not ["injected", ..]) return ConsumeResult(await CliApplication.RunOnceAsync(args));
 #endif
         await using var app = Build(args is ["injected", ..] ? ServiceLifetime.Scoped : null);
-        return await app.RunAsync(args);
+        return ConsumeResult(await app.RunAsync(args));
     }
 }
 
@@ -27,25 +37,25 @@ public static class ProbeHost
 internal sealed class ProbeCommands
 {
     [Command("ping")]
-    public int Ping() => 5;
+    public void Ping() => ProbeHost.CommandResult = 5;
 
     [Command("run")]
-    public int Run(string str, int number, bool flag) =>
-        str == "hello world" && number == 13 && flag ? 7 : 3;
+    public void Run(string str, int number, bool flag) =>
+        ProbeHost.CommandResult = str == "hello world" && number == 13 && flag ? 7 : 3;
 
     [Command("equal")]
-    public int Equal(string text, int size, bool flag) =>
-        text == "hello world" && size == 13 && flag ? 7 : 3;
+    public void Equal(string text, int size, bool flag) =>
+        ProbeHost.CommandResult = text == "hello world" && size == 13 && flag ? 7 : 3;
 
     [Command("filtered"), CommandFilter<ProbeFilter>]
-    public int Filtered(string str, int number, bool flag) =>
-        str == "hello world" && number == 13 && flag ? 6 : 3;
+    public void Filtered(string str, int number, bool flag, CommandExecuteContext context) =>
+        context.ExitCode = str == "hello world" && number == 13 && flag ? 6 : 3;
 
     [Command("deep level three")]
     public sealed class DeepCommands
     {
         [Command("ping")]
-        public int Ping() => 6;
+        public void Ping() => ProbeHost.CommandResult = 6;
     }
 }
 
@@ -68,6 +78,6 @@ internal sealed class ProbeService
 internal sealed class InjectedCommands(ProbeService service)
 {
     [Command("run")]
-    public int Run(string str, int number, bool flag) =>
-        str == "hello world" && number == service.Number && flag ? 7 : 3;
+    public void Run(string str, int number, bool flag, CommandExecuteContext context) =>
+        context.ExitCode = str == "hello world" && number == service.Number && flag ? 7 : 3;
 }

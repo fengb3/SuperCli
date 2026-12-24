@@ -14,8 +14,9 @@ public class CliApplicationBuilder
 ```
 
 Each `RunAsync` call gets its own DI scope, with or without plugins. By default, the
-command, filters, `[GlobalOptions]` object, `CommandExecuteContext` and `IOutputFormatter`
-are scoped to that call.
+command, filters, `[GlobalOptions]` object, `CommandExecuteContext` and `IOutput`
+are scoped to that call. The generator registers enabled custom formatters as transient
+concrete classes. Their constructor dependencies come from the invocation scope.
 
 ## Add your own services
 
@@ -36,14 +37,16 @@ the framework parameters listed below.
 [Command("server")]
 internal partial class ServerCommand
 {
-    private readonly IOutputFormatter _fmt;
     private readonly IDbContext _db;
-    public ServerCommand(IOutputFormatter fmt, IDbContext db) { /* ... */ }
-}
+    public ServerCommand(IDbContext db) => _db = db;
 
-// Method-parameter injection (commands)
-[Command("port")]
-public void Port(IOutputFormatter formatter) { /* ... */ }
+    [Command("port")]
+    public int Port() => 8080;
+
+    // Manual output is optional. A non-generic ValueTask prevents a second result.
+    [Command("manual-port")]
+    public ValueTask ManualPort(IOutput output) => output.WriteAsync(8080);
+}
 ```
 
 ### Auto-excluded parameter types
@@ -53,10 +56,10 @@ DI instead (so they never become `--kebab` options):
 
 - `CancellationToken` → the `Ctrl+C` token
 - `CommandExecuteContext` → the current context
-- `IOutputFormatter` → the formatter for this invocation
+- `IOutput` → manual output for this invocation
 
-This is how `public void Port(IOutputFormatter formatter)` works without `formatter` becoming a
-`--formatter` option.
+Prefer returning the result directly. Implement `IOutputFormatter` or `IOutputFormatter<T>`
+only when adding a custom [output formatter](output-formatting.md).
 
 ## Lifetime notes
 
@@ -65,8 +68,7 @@ This is how `public void Port(IOutputFormatter formatter)` works without `format
 - Local commands and host services called back by a plugin share the invocation's values.
 - Avoid injecting scoped services into singletons. Pass the values needed for each call
   as method arguments instead.
-- Prefer constructor injection for dependencies used by many methods; use method-parameter injection
-  for one-off dependencies like `IOutputFormatter`.
+- Prefer constructor injection for services. A single method can request `IOutput` directly.
 
 ## Typed services in a commandless worker
 

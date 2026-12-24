@@ -15,12 +15,13 @@ internal partial class TextCommands
     /// <summary>Return exit code 0 if the text contains the search term, or 1 otherwise.</summary>
     /// <param name="text">The text to search.</param>
     /// <param name="term">The substring to find.</param>
+    /// <param name="context">The current command context.</param>
     /// <param name="ignoreCase">Ignore case when comparing text.</param>
     /// <example>text contains "SuperCli demo" --term supercli --ignore-case</example>
     [Command("contains")]
-    public int Contains([Argument] string text, string term, bool ignoreCase = false)
+    public void Contains([Argument] string text, string term, CommandExecuteContext context, bool ignoreCase = false)
     {
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return text.Contains(term, comparison) ? 0 : 1;
+        context.ExitCode = text.Contains(term, comparison) ? 0 : 1;
     }
 }

@@ -132,7 +132,7 @@ public sealed class NativePluginExecutorTests(NativeProbeFixture fixture) : ICla
             [Command("state")]
             public class Counter(State state)
             {
-                [Command("next")] public int Next() => state.Next();
+                [Command("next")] public void Next(SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = state.Next();
             }
             """);
         var result = fixture.Invoke(plugin.Manifest, "roots", marker);

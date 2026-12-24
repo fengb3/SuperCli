@@ -23,16 +23,13 @@ public sealed class RunOnceTests
 
         [Command("probe")] public class Probe
         {
-            [Command("run")] public int Run(string str, int num, bool flag = false)
-            {
+            [Command("run")] public void Run(string str, int num, bool flag = false) =>
                 Console.Write($"{str}/{num}/{flag}");
-                return 17;
-            }
 
             [Command("echo")] public void Echo([Argument] string text, int? count = null) =>
                 Console.Write($"{text}/{count}");
 
-            [Command("exit")] public int Exit()
+            [Command("exit")] public void Exit()
             {
                 Console.Write("called");
                 throw new CommandExitException(23, "stop");
@@ -42,10 +39,14 @@ public sealed class RunOnceTests
             [Command("fault")] public void Fault() =>
                 throw new InvalidOperationException($"call {++calls}");
 
-            [Command("async")] public async Task<int> Wait() { await Task.Yield(); return 12; }
+            [Command("async")] public async Task Wait(CommandExecuteContext ctx)
+            {
+                await Task.Yield();
+                ctx.ExitCode = 12;
+            }
             [Command("filtered"), CommandFilter<Stop>] public int Filtered() => 11;
             [Command("context")] public void Context(CommandExecuteContext ctx, CancellationToken token,
-                IOutputFormatter formatter) => Console.Write($"{ctx.CommandName}/{token.CanBeCanceled}/{formatter.Format}");
+                IOutput output) => Console.Write($"{ctx.CommandName}/{token.CanBeCanceled}/{output.Format}");
         }
 
         public class Stop : ICommandFilter
@@ -65,7 +66,8 @@ public sealed class RunOnceTests
 
         [Command("service")] public class Service(IServiceProvider provider)
         {
-            [Command("run")] public int Run() => provider.GetService(typeof(CommandExecuteContext)) == null ? 1 : 42;
+            [Command("run")] public void Run(CommandExecuteContext ctx) =>
+                ctx.ExitCode = ReferenceEquals(provider.GetService(typeof(CommandExecuteContext)), ctx) ? 42 : 1;
         }
         """;
 
@@ -137,7 +139,7 @@ public sealed class RunOnceTests
         var expected = await Capture(run, false, args);
         Assert.Equal(1, expected.Code);
         Assert.Equal(expected, await Capture(run, true, args));
-        Assert.Equal((17, "x/1/False", ""), await Capture(run, true, ["-p", "dev", .. args]));
+        Assert.Equal((0, "x/1/False", ""), await Capture(run, true, ["-p", "dev", .. args]));
     }
 
     [Fact]
@@ -148,43 +150,45 @@ public sealed class RunOnceTests
             using SuperCli.Attributes;
             [Command("plain")] public class Plain
             {
-                public static Func<int> Observe;
-                [Command("run")] public int Run(int x) => Observe() + x;
-                [Command("ping")] public int Ping() => Observe();
+                public static Action<int> Observe;
+                [Command("run")] public void Run(int x) => Observe(x);
+                [Command("ping")] public void Ping() => Observe(0);
             }
             [Command("custom")] public class Custom
             {
                 public Custom() { }
-                [Command("run")] public int Run() => Plain.Observe();
+                [Command("run")] public void Run() => Plain.Observe(0);
             }
             [Command("event")] public class WithEvent
             {
-                public event Func<int> Read = Plain.Observe;
-                [Command("run")] public int Run() => Read();
+                public event Action<int> Read = Plain.Observe;
+                [Command("run")] public void Run() => Read(0);
             }
             """], allowUnsafe: false).Emit();
         var ambient = new AsyncLocal<int>();
-        assembly.GetType("Plain")!.GetField("Observe")!.SetValue(null, (Func<int>)(() =>
+        var observations = new List<int>();
+        assembly.GetType("Plain")!.GetField("Observe")!.SetValue(null, (Action<int>)(value =>
         {
             ambient.Value++;
-            return Plugins.PluginCallChain.Current == null ? 10 : 20;
+            observations.Add((Plugins.PluginCallChain.Current == null ? 10 : 20) + value);
         }));
         var once = assembly.GetType("SuperCli.CliApplication")!.GetMethod("RunOnceAsync")!
             .CreateDelegate<Func<string[], ValueTask<int>>>();
-        Assert.Equal(13, await once(["plain", "run", "--x", "3"]));
+        Assert.Equal(0, await once(["plain", "run", "--x", "3"]));
         Assert.Equal(0, ambient.Value);
-        Assert.Equal(10, await once(["plain", "ping"]));
-        Assert.Equal(20, await once(["plain", "ping", "--unexpected"]));
-        Assert.Equal(23, await once(["plain", "run", "--x", "3", "--output", "json"]));
-        Assert.Equal(20, await once(["custom", "run"]));
-        Assert.Equal(20, await once(["event", "run"]));
+        Assert.Equal(0, await once(["plain", "ping"]));
+        Assert.Equal(0, await once(["plain", "ping", "--unexpected"]));
+        Assert.Equal(0, await once(["plain", "run", "--x", "3", "--output", "json"]));
+        Assert.Equal(0, await once(["custom", "run"]));
+        Assert.Equal(0, await once(["event", "run"]));
+        Assert.Equal([13, 10, 20, 23, 20, 20], observations);
     }
 
     [Fact]
     public async Task RoutesWideCommandTreesAndRespectsTheCurrentNumberFormat()
     {
         var methods = string.Join("\n", Enumerable.Range(0, 128).Select(i =>
-            $"[Command(\"item-{i}\")] public int Item{i}(int n) => {i} + n;"));
+            $"[Command(\"item-{i}\")] public void Item{i}(int n) => System.Console.Write({i} + n);"));
         var run = Compile([Commands, $$"""
             using SuperCli.Attributes;
             [Command("wide")] public class Wide { {{methods}} }
@@ -198,8 +202,9 @@ public sealed class RunOnceTests
             foreach (var index in new[] { 0, 64, 127 })
             {
                 string[] args = ["wide", $"item-{index}", "--n", "~2"];
-                Assert.Equal(index - 2, await run(true, args));
-                Assert.Equal(index - 2, await run(false, args));
+                var expected = (0, (index - 2).ToString(custom), "");
+                Assert.Equal(expected, await Capture(run, true, args));
+                Assert.Equal(expected, await Capture(run, false, args));
             }
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = original; }

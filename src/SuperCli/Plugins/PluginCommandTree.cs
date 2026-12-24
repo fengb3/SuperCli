@@ -35,6 +35,8 @@ public sealed class PluginCommandTree : IAsyncDisposable
 {
     private readonly CommandNode root = new([]);
     private readonly HostGlobalOption[] globals;
+    private readonly string outputHelp;
+    private readonly string[] outputFormats;
     private readonly HashSet<string> strippedSegments = new(StringComparer.Ordinal) { "--output" };
     public string Version { get; }
 
@@ -45,6 +47,8 @@ public sealed class PluginCommandTree : IAsyncDisposable
         root.Summary = host.Description;
         Version = host.Version;
         globals = (HostGlobalOption[])host.GlobalOptions.Clone();
+        outputHelp = host.OutputHelp;
+        outputFormats = (string[])host.OutputFormats.Clone();
         var options = new Dictionary<string, HostGlobalOption>(StringComparer.OrdinalIgnoreCase);
         foreach (var option in globals)
         {
@@ -63,6 +67,14 @@ public sealed class PluginCommandTree : IAsyncDisposable
             var source = $"Plugin: {plugin.Manifest.Id} ({plugin.ManifestPath})";
             if (!ids.TryAdd(plugin.Manifest.Id, source))
                 throw Conflict($"Plugin ID conflict: '{plugin.Manifest.Id}' is registered more than once.", ids[plugin.Manifest.Id], source);
+            if (plugin.Manifest.Commands.Length != 0)
+            {
+                var missing = outputFormats.Except(plugin.Manifest.OutputFormats, StringComparer.Ordinal).ToArray();
+                if (missing.Length != 0)
+                    throw new PluginConfigurationException(
+                        $"{source} does not support host output formats: {string.Join(", ", missing)}. " +
+                        "Restrict [EnabledOutputFormats] to shared formats or republish the plugin.");
+            }
             foreach (var group in plugin.Manifest.Groups)
                 AddGroup(group, source);
             foreach (var command in plugin.Manifest.Commands)
@@ -172,7 +184,7 @@ public sealed class PluginCommandTree : IAsyncDisposable
 
     private static bool IsHelp(string token) => token is "--help" or "-h" or "-?";
 
-    public string RenderHelp(CommandRoute route) => PluginHelp.Render(route.Node, globals);
+    public string RenderHelp(CommandRoute route) => PluginHelp.Render(route.Node, globals, outputHelp);
 
     public async Task<int> DispatchAsync(IServiceProvider services, CommandExecuteContext context,
         string[] args, CancellationToken token, Action? validateRequired)
@@ -232,6 +244,8 @@ public sealed class PluginCommandTree : IAsyncDisposable
         var plugin = route.Plugin!;
         try
         {
+            if (!outputFormats.Contains(outputFormat, StringComparer.Ordinal))
+                throw new ArgumentParseException($"Unknown output format '{outputFormat}'. Known formats: {string.Join(", ", outputFormats)}.");
             var request = new PluginRequest(plugin.Manifest.CatalogId, route.Node.Path, args, outputFormat);
             return session!.GetConnection(plugin).Execute(chain, request.ToUtf8(), token);
         }

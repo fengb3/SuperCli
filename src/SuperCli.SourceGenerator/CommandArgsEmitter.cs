@@ -168,12 +168,8 @@ public static class CommandArgsEmitter
             m.AppendLine("catch (global::SuperCli.Exceptions.ArgumentParseException) { return null; }");
         }
         var call = $"new global::{method.ContainingType}().{method.MethodName}({string.Join(", ", args)})";
-        if (method.ReturnType == "System.Int32") m.AppendLine($"return {call};");
-        else
-        {
-            m.AppendLine($"{call};");
-            m.AppendLine("return 0;");
-        }
+        m.AppendLine($"{call};");
+        m.AppendLine("return 0;");
     }
 
     private static void EmitBinding(MethodOption m, List<ParameterModel> nonExcludedParams, bool declareLocals)

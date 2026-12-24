@@ -16,11 +16,11 @@ public sealed class UnfilteredPipelineTests
         public class Job(CommandExecuteContext ctx, Action<string, CommandExecuteContext> observe) : IDisposable
         {
             [Command("run")]
-            public async Task<int> Run(int value)
+            public async Task Run(int value)
             {
                 await Task.Yield();
                 observe("call", ctx);
-                return value;
+                ctx.ExitCode = value;
             }
 
             [Command("empty")]

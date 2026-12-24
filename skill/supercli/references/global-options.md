@@ -14,14 +14,14 @@ public class MyGlobalOptions
     [Option("--verbose", ShortName = "-v")]
     public bool Verbose { get; set; }
 
-    [Option("--output-format", ShortName = "-of")]
-    public string OutputFormat { get; set; } = "text";
+    [Option("--profile", ShortName = "-p")]
+    public string Profile { get; set; } = "default";
 }
 ```
 
 ```bash
 app --verbose calc add --x 1 --y 2
-app -v -of json tool greet Alice
+app -v -p dev tool greet Alice
 ```
 
 > Define one `[GlobalOptions]` class per project. By default, each `RunAsync` call gets
@@ -89,5 +89,6 @@ You can mix `--verbose` and `--output json` with the command path and its option
 
 ## Built-in global option: `--output`
 
-`--output <json|markdown>` is **always** available, even with no `[GlobalOptions]` class — it is
-framework-intrinsic, not a user-defined option. See [output-formatting.md](output-formatting.md).
+SuperCli handles `--output <format>` even without a `[GlobalOptions]` class. Unconfigured apps
+support JSON and Markdown and default to JSON. Use assembly-level `[DefaultOutputFormat]` and
+`[EnabledOutputFormats]` to configure the application. See [output-formatting.md](output-formatting.md).

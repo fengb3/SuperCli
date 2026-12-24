@@ -1,13 +1,8 @@
-using SuperCli;
 using SuperCli.Attributes;
 
 namespace SuperCli.Demo;
 
-/// <summary>
-/// A port exposed by a server. Marked <c>[Output]</c> so the source generator produces
-/// reflection-free JSON / Markdown serializers for it (Native AOT compatible).
-/// </summary>
-[Output]
+/// <summary>A port exposed by a server.</summary>
 public class PortInfo
 {
     public int Number { get; set; }
@@ -24,9 +19,8 @@ public enum ServiceStatus
 /// <summary>
 /// Exercises the harder serialization shapes: a nullable value-type scalar (<see cref="Retries"/>),
 /// a scalar-element collection (<see cref="Tags"/>), an array of scalars (<see cref="Codes"/>),
-/// an array of <c>[Output]</c> objects (<see cref="Ports"/>), and an enum collection (<see cref="Labels"/>).
+/// an array of objects (<see cref="Ports"/>), and an enum collection (<see cref="Labels"/>).
 /// </summary>
-[Output]
 public class ServiceInfo
 {
     public string Name { get; set; } = "";
@@ -38,11 +32,9 @@ public class ServiceInfo
 }
 
 /// <summary>
-/// A server record. Demonstrates a nested <c>[Output]</c> property (<see cref="PrimaryPort"/>)
-/// and a collection of <c>[Output]</c> types (<see cref="Ports"/>) — both handled by the
-/// serialization closure without reflection.
+/// A server record with a nested object (<see cref="PrimaryPort"/>)
+/// and a collection of objects (<see cref="Ports"/>).
 /// </summary>
-[Output]
 public class ServerInfo
 {
     public string Name { get; set; } = "";
@@ -52,27 +44,20 @@ public class ServerInfo
 }
 
 /// <summary>
-/// Demonstrates structured output via the framework's IOutputFormatter.
+/// Demonstrates structured output from command return values.
 /// Run with "server list" (default json) or "server list --output markdown".
 /// </summary>
 [Command("server")]
 internal partial class ServerCommand
 {
-    private readonly IOutputFormatter _formatter;
-
-    public ServerCommand(IOutputFormatter formatter)
-    {
-        _formatter = formatter;
-    }
-
     /// <summary>
     /// Lists sample servers serialized in the active --output format.
     /// </summary>
     /// <example>server list --output markdown</example>
     [Command("list")]
-    public void List()
+    public List<ServerInfo> List()
     {
-        var servers = new List<ServerInfo>
+        return new List<ServerInfo>
         {
             new()
             {
@@ -93,21 +78,14 @@ internal partial class ServerCommand
                 Ports = new() { new() { Number = 5432, Protocol = "postgres" } },
             },
         };
-
-        Console.WriteLine(_formatter.Serialize(servers));
     }
 
     /// <summary>
-    /// Shows a single port, serialized in the active --output format. Demonstrates
-    /// method-parameter injection of IOutputFormatter (alternative to constructor injection).
+    /// Shows a single port in the active --output format.
     /// </summary>
     /// <example>server port --output markdown</example>
     [Command("port")]
-    public void Port(IOutputFormatter formatter)
-    {
-        var port = new PortInfo { Number = 8080, Protocol = "http" };
-        Console.WriteLine(formatter.Serialize(port));
-    }
+    public PortInfo Port() => new() { Number = 8080, Protocol = "http" };
 
     /// <summary>
     /// Lists services with tricky serialization shapes (nullable scalars, scalar collections,
@@ -115,9 +93,9 @@ internal partial class ServerCommand
     /// </summary>
     /// <example>server services --output json</example>
     [Command("services")]
-    public void Services()
+    public List<ServiceInfo> Services()
     {
-        var services = new List<ServiceInfo>
+        return new List<ServiceInfo>
         {
             new()
             {
@@ -138,7 +116,5 @@ internal partial class ServerCommand
                 Labels = new() { ServiceStatus.Disabled, ServiceStatus.Active },
             },
         };
-
-        Console.WriteLine(_formatter.Serialize(services));
     }
 }

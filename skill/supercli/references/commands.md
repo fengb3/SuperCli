@@ -57,8 +57,8 @@ The route is the concatenation of every `[Command]` name from the outermost clas
 
 ## Requirements & conventions
 
-- **`partial` is required** on every `[Command]` class — the generator adds the invocation plumbing
-  to it. (The build will fail with a clear message if you forget it.)
+- **`partial` is optional.** Generated extensions invoke accessible command methods.
+- **Results** go to stdout in the selected format. See [output formatting](output-formatting.md).
 - **Visibility:** classes can be `internal` or `public`. The generator handles both.
 - **Non-command members are fine:** private helpers, fields, and constructors live alongside
   command methods untouched (e.g. `private int Helper(int n)` is ignored by routing).

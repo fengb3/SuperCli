@@ -313,7 +313,11 @@ public static class CommandDispatchEmitter
                         c.AppendLine("    return 0;");
                         c.AppendLine("}");
                         c.AppendLine("using var chain = global::SuperCli.Plugins.PluginApplicationSession.EnterLocalCommand(sp);");
-                        c.AppendLine("context ??= sp.GetRequiredService<CommandExecuteContext>();");
+                        c.AppendLine("if (context == null)");
+                        c.AppendLine("{");
+                        c.AppendLine("    context = sp.GetRequiredService<CommandExecuteContext>();");
+                        c.AppendLine("    sp.GetService<GeneratedOutput>()?.Bind(context);");
+                        c.AppendLine("}");
                         c.AppendLine($"context.CommandName = {SymbolDisplay.FormatLiteral(leaf.FullCommandName, true)};");
                         c.AppendLine("context.Arguments = args;");
                         c.AppendLine($"context.CommandDepth = {leaf.Depth + 1};");

@@ -13,12 +13,22 @@ public static class SuperCliProbe
 #endif
     }
 
-    public static ValueTask<int> RunOnce(string[] args) => CliApplication.RunOnceAsync(args);
+    // These probes run serially. Keep the command result separate from stdout and host errors.
+    internal static int CommandResult;
+
+    public static async ValueTask<int> RunOnce(string[] args)
+    {
+        CommandResult = 0;
+        var code = await CliApplication.RunOnceAsync(args);
+        return code == 0 ? CommandResult : code;
+    }
 
     public static async ValueTask<int> FullHost(string[] args)
     {
+        CommandResult = 0;
         await using var app = CliApplication.CreateBuilder().Build();
-        return await app.RunAsync(args);
+        var code = await app.RunAsync(args);
+        return code == 0 ? CommandResult : code;
     }
 }
 
@@ -26,12 +36,12 @@ public static class SuperCliProbe
 internal sealed class Commands
 {
     [Command("ping")]
-    public int Ping() => 5;
+    public void Ping() => SuperCliProbe.CommandResult = 5;
 
     [Command("deep level three ping")]
-    public int DeepPing() => 6;
+    public void DeepPing() => SuperCliProbe.CommandResult = 6;
 
     [Command("run")]
-    public int Run(string str, int number, bool flag = false) =>
-        str == "hello world" && number == 13 && flag ? 7 : 3;
+    public void Run(string str, int number, bool flag = false) =>
+        SuperCliProbe.CommandResult = str == "hello world" && number == 13 && flag ? 7 : 3;
 }

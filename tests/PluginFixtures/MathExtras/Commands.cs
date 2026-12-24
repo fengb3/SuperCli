@@ -7,7 +7,7 @@ namespace MathExtras;
 
 /// <summary>Extra arithmetic commands</summary>
 [Command("calc")]
-internal partial class MathCommands(IOutputFormatter formatter)
+internal partial class MathCommands
 {
     /// <summary>计算平均值</summary>
     /// <param name="x">First value</param>
@@ -47,10 +47,9 @@ internal partial class MathCommands(IOutputFormatter formatter)
     }
 
     [Command("report")]
-    public void Report(int value) => Console.WriteLine(formatter.Serialize(new MathReport { Value = value }));
+    public MathReport Report(int value) => new() { Value = value };
 }
 
-[Output]
 public class MathReport
 {
     public int Value { get; set; }

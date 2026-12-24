@@ -15,13 +15,13 @@ public class OutputTests
     [Fact]
     public async Task Server_List_OutputMarkdown_PreservesNestedData()
     {
-        // ServerInfo has nested [Output] (PrimaryPort) + collection (Ports), so the list renders
+        // ServerInfo has nested object (PrimaryPort) + collection (Ports), so the list renders
         // per-item blocks (not a flat table) — nested data must NOT be dropped.
         var result = await CliRunner.RunAsync("server", "list", "--output", "markdown");
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("## ServerInfo", result.Stdout);
         Assert.Contains("web-01", result.Stdout);
-        Assert.Contains("## PortInfo", result.Stdout);           // nested [Output] rendered
+        Assert.Contains("## PortInfo", result.Stdout);           // nested object rendered
         Assert.Contains("| Number | Protocol |", result.Stdout); // Ports collection as a table
         Assert.Contains("443", result.Stdout);
     }
@@ -29,7 +29,7 @@ public class OutputTests
     [Fact]
     public async Task Server_Services_Json_Edges()
     {
-        // Exercises: nullable scalar, scalar-element collection, scalar array, [Output] array, enum collection.
+        // Exercises: nullable scalar, scalar-element collection, scalar array, object array, enum collection.
         var result = await CliRunner.RunAsync("server", "services");
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("\"retries\": 3", result.Stdout);          // nullable value -> number, not string
@@ -39,7 +39,7 @@ public class OutputTests
         Assert.DoesNotContain("\"404\"", result.Stdout);           // …not a quoted JSON string
         Assert.Contains("\"labels\"", result.Stdout);              // enum collection (was SCOUT001)
         Assert.Contains("\"Active\"", result.Stdout);
-        Assert.Contains("\"ports\"", result.Stdout);               // [Output] array via .Length
+        Assert.Contains("\"ports\"", result.Stdout);               // object array via .Length
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public class OutputTests
     [Fact]
     public async Task Record_Page_Json_NestedRawJsonReachesNewEmitBranch()
     {
-        // RecordPage.Records is a collection of [Output] RecordInfo, each carrying a JsonElement —
+        // RecordPage.Records is a collection of RecordInfo, each carrying a JsonElement —
         // confirms the nested-output path (WriteRecordPage -> WriteRecordInfo) reaches the raw-json emit.
         var result = await CliRunner.RunAsync("record", "page", "--output", "json");
         Assert.Equal(0, result.ExitCode);

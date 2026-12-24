@@ -24,37 +24,35 @@ internal partial class ToolCommand
     }
 
     /// <summary>
-    /// Checks if two numbers are equal and returns an exit code.
-    /// Exit code 0 if equal, 1 if not equal. Demonstrates async Task&lt;int&gt; exit code support.
+    /// Checks if two numbers are equal. Sets exit code 1 if they differ.
     /// </summary>
     /// <param name="x">The first number to compare.</param>
     /// <param name="y">The second number to compare.</param>
+    /// <param name="context">The current command context.</param>
     /// <example>tool equal --x 5 --y 5</example>
     [Command("equal")]
-    public async Task<int> Equal(int x, int y)
+    public async Task Equal(int x, int y, CommandExecuteContext context)
     {
         await Task.Delay(50); // simulate async work
         if (x == y)
         {
             Console.WriteLine($"{x} == {y} (equal)");
-            return 0;
         }
         else
         {
             Console.Error.WriteLine($"{x} != {y} (not equal)");
-            return 1;
+            context.ExitCode = 1;
         }
     }
 
     /// <summary>
-    /// Prints the current UTC time. Demonstrates sync int exit code (always returns 0).
+    /// Prints the current UTC time.
     /// </summary>
     /// <example>tool time</example>
     [Command("time")]
-    public int Time()
+    public void Time()
     {
         Console.WriteLine($"Current UTC time: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}");
-        return 0;
     }
 
     /// <summary>

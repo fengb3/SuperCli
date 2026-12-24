@@ -382,12 +382,11 @@ public sealed class PluginServiceBindingTests
             public sealed class Mixed(ICallback callback)
             {
                 [global::SuperCli.Attributes.Command("run")]
-                public int Run()
+                public void Run(global::SuperCli.CommandExecuteContext ctx)
                 {
-                    try { callback.Echo("inside"); }
+                    try { callback.Echo("inside"); ctx.ExitCode = 31; }
                     catch (global::SuperCli.Exceptions.PluginConfigurationException ex)
-                        when (ex.Message.Contains("Circular binding")) { return 29; }
-                    return 31;
+                        when (ex.Message.Contains("Circular binding")) { ctx.ExitCode = 29; }
                 }
             }
             """;
@@ -567,7 +566,7 @@ public sealed class PluginServiceBindingTests
             public class Worker(ICallback callback)
             {
                 [global::SuperCli.Attributes.Command("run")]
-                public int Run() => 30 + int.Parse(callback.Echo(""));
+                public void Run(global::SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = 30 + int.Parse(callback.Echo(""));
             }
             """;
         var module = new Module("ExternalCommand", PluginSource + command, commands: [new(["test", "run"], "", "", [])]);

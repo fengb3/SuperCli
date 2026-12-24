@@ -112,7 +112,7 @@ public class PluginInvocationTests
                     Console.WriteLine("disposed");
                 }
             }
-            [Output] public record Result(string Value);
+            public record Result(string Value);
             public class BrokenExit() : CommandExitException(23)
             {
                 public override string Message => throw new InvalidOperationException("诊断失败");
@@ -139,15 +139,15 @@ public class PluginInvocationTests
                 }
             }
             [Command("calc"), CommandFilter<Outer>]
-            public class Commands(Local local, CommandExecuteContext context, IOutputFormatter formatter)
+            public class Commands(Local local, CommandExecuteContext context)
             {
                 [Command("echo"), CommandFilter<Inner>]
-                public async Task<int> Echo([Argument] string first, [Argument] string second, string tag)
+                public async Task<Result> Echo([Argument] string first, [Argument] string second, string tag)
                 {
                     await Task.Yield();
                     Console.WriteLine($"{context.CommandName}/{context.CommandDepth}/{string.Join("|", context.Arguments)}");
-                    Console.WriteLine(formatter.Serialize(new Result(first + "/" + second + "/" + tag)));
-                    return 17;
+                    context.ExitCode = 17;
+                    return new Result(first + "/" + second + "/" + tag);
                 }
                 [Command("exit")] public void Exit() => throw new CommandExitException(23,"停");
                 [Command("fail")] public void Fail() => throw new ArgumentException("系统参数无效");
@@ -202,7 +202,7 @@ public class PluginInvocationTests
             var result = Invoke(Request("echo", ["calc","echo","a b","","--tag","甲","--tag","乙"], format: "markdown"));
             Assert.Equal("", result.Error);
             Assert.Equal(17, result.Code);
-            Assert.Equal("outer 0/0/False\ninner\ncalc echo/2/calc|echo|a b||--tag|甲|--tag|乙\n## Result\n\n- **Value**: a b//乙\n\ninner done\nouter done\ndisposed\n", result.Output);
+            Assert.Equal("outer 0/0/False\ninner\ncalc echo/2/calc|echo|a b||--tag|甲|--tag|乙\n## Result\n\n- **Value**: a b//乙\ninner done\nouter done\ndisposed\n", result.Output);
         }
     }
 

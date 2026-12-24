@@ -28,7 +28,6 @@ description: Use when developing or publishing a SuperCli command or typed servi
 ```
 
 ```csharp
-using System;
 using SuperCli.Attributes;
 
 [Command("calc")]
@@ -39,11 +38,17 @@ internal partial class MathCommands
     /// <param name="y">第二个数</param>
     /// <example>calc average --x 2 --y 4</example>
     [Command("average")]
-    public void Average(double x, double y) => Console.WriteLine((x + y) / 2);
+    public double Average(double x, double y) => (x + y) / 2;
 }
 ```
 
-已有的 `calc` 分组可以复用，`calc average` 完整路径须空闲。参数沿用 SuperCli 的方法参数和 `[Argument]`。自定义 `[GlobalOptions]` 由宿主声明，插件叶子的选项须避开 `--output`、帮助标志及宿主全局选项。需要格式化输出时，在插件中标注自己的 `[Output]` DTO 并注入 `IOutputFormatter`。业务依赖和过滤器使用插件自己的 DI 容器。
+已有的 `calc` 分组可以复用，`calc average` 完整路径须空闲。参数沿用 SuperCli 的方法参数和 `[Argument]`。自定义 `[GlobalOptions]` 由宿主声明，插件叶子的选项须避开 `--output`、帮助标志及宿主全局选项。业务依赖和过滤器使用插件自己的 DI 容器。
+
+### 命令结果与格式兼容
+
+- 命令直接返回数据。插件根据宿主选定的格式写入 stdout，模型无需标注。`int`、`Task<int>` 和 `ValueTask<int>` 的结果均为数据。迁移旧命令时，用 `CommandExecuteContext.ExitCode` 设置退出码，或抛出 `CommandExitException` 提前结束。
+- 宿主解析 `--output`，将别名转为规范名后发给插件。插件在自身项目中用 `[OutputFormat]` 声明自定义实现，依赖由插件 DI 作用域解析。宿主的 Formatter 实例不会传入插件。
+- 带命令的插件必须支持宿主启用的全部格式。宿主在构建应用时检查清单，纯服务插件不受此限制。v2 清单缺少 `outputFormats` 字段时按 `json` 和 `markdown` 处理。遇到不兼容时，用程序集级 `[EnabledOutputFormats]` 将宿主限制在公共格式范围内，或补全插件格式后重新发布。两端的默认值可以不同。
 
 ## 发布并用原宿主验证
 
