@@ -18,8 +18,9 @@ namespace SuperCli.SourceGenerator;
 /// </summary>
 public static class CommandHelpEmitter
 {
-    private sealed class HelpNode
+    private sealed class HelpNode(string outputHelp)
     {
+        public string OutputHelp { get; } = outputHelp;
         public string Segment { get; set; } = "";
         public Dictionary<string, HelpNode> Children { get; } = [];
         public string? SanitizedMethodId { get; set; }
@@ -40,9 +41,10 @@ public static class CommandHelpEmitter
         public string Example { get; set; } = "";
     }
 
-    public static string EmitAllHelpMethods(ImmutableArray<CommandClassModel?> models, GlobalOptionsClassModel? globalOptions, string version, string rootDescription = "")
+    public static string EmitAllHelpMethods(ImmutableArray<CommandClassModel?> models, GlobalOptionsClassModel? globalOptions,
+        string version, string rootDescription = "", string outputHelp = "Output format: json or markdown (default: json)")
     {
-        var root = BuildHelpTree(models);
+        var root = BuildHelpTree(models, outputHelp);
         var globalOptionsHelp = globalOptions is not null ? BuildGlobalOptionsHelpText(globalOptions) : null;
 
         var option = Code.Create()
@@ -73,9 +75,9 @@ public static class CommandHelpEmitter
         return option.Build();
     }
 
-    private static HelpNode BuildHelpTree(ImmutableArray<CommandClassModel?> models)
+    private static HelpNode BuildHelpTree(ImmutableArray<CommandClassModel?> models, string outputHelp)
     {
-        var root = new HelpNode();
+        var root = new HelpNode(outputHelp);
 
         foreach (var model in models)
         {
@@ -89,7 +91,7 @@ public static class CommandHelpEmitter
                 var segment = classSegments[i];
                 if (!current.Children.TryGetValue(segment, out var child))
                 {
-                    child = new HelpNode { Segment = segment };
+                    child = new HelpNode(outputHelp) { Segment = segment };
                     current.Children[segment] = child;
                 }
                 current = child;
@@ -111,7 +113,7 @@ public static class CommandHelpEmitter
                     var segment = segments[i];
                     if (!current.Children.TryGetValue(segment, out var child))
                     {
-                        child = new HelpNode { Segment = segment };
+                        child = new HelpNode(outputHelp) { Segment = segment };
                         current.Children[segment] = child;
                     }
                     current = child;
@@ -191,7 +193,7 @@ public static class CommandHelpEmitter
         sb.AppendLine("Options:");
         sb.AppendLine("  -?, -h, --help  Show help and usage information");
         sb.AppendLine("  --version       Show version information");
-        sb.AppendLine("  --output <format>  Output format: json or markdown (default: json)");
+        sb.AppendLine($"  --output <format>  {root.OutputHelp}");
 
         // Global Options section
         if (globalOptionsHelp is not null)
@@ -360,14 +362,14 @@ public static class CommandHelpEmitter
             sb.AppendLine($"{helpLabel}{helpPadding}Show help and usage information");
 
             var outputPadding = new string(' ', maxNameWidth - outputLabel.Length + 2);
-            sb.AppendLine($"{outputLabel}{outputPadding}Output format: json or markdown (default: json)");
+            sb.AppendLine($"{outputLabel}{outputPadding}{node.OutputHelp}");
         }
         else
         {
             sb.AppendLine();
             sb.AppendLine("Options:");
             sb.AppendLine("  -?, -h, --help  Show help and usage information");
-            sb.AppendLine("  --output <format>  Output format: json or markdown (default: json)");
+            sb.AppendLine($"  --output <format>  {node.OutputHelp}");
         }
 
         // Global Options section
@@ -437,7 +439,7 @@ public static class CommandHelpEmitter
         sb.AppendLine();
         sb.AppendLine("Options:");
         sb.AppendLine("  -?, -h, --help  Show help and usage information");
-        sb.AppendLine("  --output <format>  Output format: json or markdown (default: json)");
+        sb.AppendLine($"  --output <format>  {node.OutputHelp}");
 
         // Global Options section
         if (globalOptionsHelp is not null)

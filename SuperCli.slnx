@@ -9,6 +9,7 @@
   <Folder Name="/demo/">
     <Project Path="demo/SuperCli.Demo.Contracts/SuperCli.Demo.Contracts.csproj" />
     <Project Path="demo/SuperCli.Demo/SuperCli.Demo.csproj" />
+    <Project Path="demo/SuperCli.OutputDemo/SuperCli.OutputDemo.csproj" />
   </Folder>
   <Project Path="src/SuperCli/SuperCli.csproj" />
   <Project Path="src/SuperCli.PluginSdk/SuperCli.PluginSdk.csproj" />

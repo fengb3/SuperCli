@@ -18,7 +18,10 @@ user filters, plugins or console output on success.
 The third command returns 3 for a different string or number, or an omitted
 flag. Verification checks all six inputs twice, including argument immutability
 and the worker's exit code. The CAF and CliFx adapters save and restore
-`Environment.ExitCode`, so run them serially.
+`Environment.ExitCode`, so run them serially. Run SuperCli serially too.
+On this branch its `void` commands write a static result that the adapter reads
+after each successful invocation. This keeps stdout empty and the direct
+path eligible. The local results below predate this extra step.
 
 ## Reproduce
 

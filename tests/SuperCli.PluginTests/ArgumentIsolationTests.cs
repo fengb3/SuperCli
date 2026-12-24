@@ -35,7 +35,7 @@ public sealed class ArgumentIsolationTests
         [Command("calc"), CommandFilter<Rewrite>]
         public class Commands
         {
-            [Command("run")] public int Run(int x) => x;
+            [Command("run")] public void Run(int x, SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = x;
 
             public static (IAsyncDisposable, Func<string[], Task<int>>) Build(
                 string? path, Action<CommandExecuteContext, string?> rewrite)

@@ -23,7 +23,6 @@ public sealed class CommandGenerator : IIncrementalGenerator
     private const string OptionAttributeFullName = "SuperCli.Attributes.OptionAttribute";
     private const string CliDescriptionAttributeFullName = "SuperCli.CliDescriptionAttribute";
     private const string ArgumentAttributeFullName = "SuperCli.Attributes.ArgumentAttribute";
-    private const string OutputAttributeFullName = "SuperCli.Attributes.OutputAttribute";
 
     private static readonly SymbolDisplayFormat FullyQualifiedFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -56,14 +55,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         var allGlobalOptionsClasses = globalOptionsClasses.Collect();
 
-        // Scan for [Output] types (classes/structs/records)
-        var outputTypes = context.SyntaxProvider
-            .CreateSyntaxProvider(
-                predicate: static (node, _) => node is TypeDeclarationSyntax { AttributeLists.Count: > 0 },
-                transform: static (ctx, _) => BuildOutputTypeModel(ctx))
-            .Where(static m => m is not null);
-
-        var allOutputTypes = outputTypes.Collect();
+        var formats = context.CompilationProvider.Select(static (c, _) => OutputFormatCatalog.Build(c));
+        var manualOutputs = context.SyntaxProvider.CreateSyntaxProvider(
+                // Bind the member itself so both direct calls and converted method groups are visible.
+                static (node, _) => node is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "WriteAsync" }
+                    or MemberBindingExpressionSyntax { Name.Identifier.ValueText: "WriteAsync" },
+                static (ctx, token) => ctx.SemanticModel.GetSymbolInfo(ctx.Node, token).Symbol is IMethodSymbol
+                    { Name: "WriteAsync", TypeArguments.Length: 1 } method &&
+                    method.ContainingType.ToDisplayString(FullyQualifiedFormat) == "SuperCli.IOutput"
+                        ? method.TypeArguments[0] : null)
+            .Where(static type => type != null).Collect();
 
         var pluginSettings = context.AnalyzerConfigOptionsProvider.Combine(
             context.CompilationProvider.Select((compilation, _) => compilation.AssemblyName))
@@ -104,16 +105,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
             });
 
         var catalogInput = allCommandClasses.Combine(allGlobalOptionsClasses).Combine(versionProvider).Combine(rootDescriptionProvider);
-        context.RegisterSourceOutput(catalogInput.Combine(pluginSettings).Combine(serviceRegistrations), (spc, combined) =>
+        context.RegisterSourceOutput(catalogInput.Combine(pluginSettings).Combine(serviceRegistrations).Combine(formats), (spc, data) =>
         {
-            var (input, registrations) = combined;
+            var ((input, registrations), catalog) = data;
             var (imports, exports) = CommandCatalogEmitter.ProjectServices(registrations, spc);
             spc.AddSource("ServiceCatalog.g.cs", SourceText.From(CommandCatalogEmitter.EmitServices(input.Right.Id, imports, exports), Encoding.UTF8));
             var (((classes, globals), version), description) = input.Left;
             var models = classes.OfType<CommandClassModel>().GroupBy(c => c.ContainingType).Select(g => g.First());
             var source = input.Right.Enabled
-                ? CommandCatalogEmitter.EmitPlugin(models, input.Right.Id, imports, exports, spc)
-                : CommandCatalogEmitter.EmitHost(models, globals.FirstOrDefault(), description, version);
+                ? CommandCatalogEmitter.EmitPlugin(models, input.Right.Id, imports, exports, spc, catalog)
+                : CommandCatalogEmitter.EmitHost(models, globals.FirstOrDefault(), description, version, catalog);
             spc.AddSource("CommandCatalog.g.cs", SourceText.From(source, Encoding.UTF8));
         });
 
@@ -241,9 +242,10 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
         // 为所有命令生成帮助文本方法
         context.RegisterSourceOutput(
-            catalogInput.Combine(pluginSettings),
-            (spc, input) =>
+            catalogInput.Combine(pluginSettings).Combine(formats),
+            (spc, data) =>
         {
+            var (input, catalog) = data;
             if (input.Right.Enabled) return;
             var combined = input.Left;
             var rootDescription = combined.Right;
@@ -263,7 +265,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
             try
             {
-                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated, globalOpts, version, rootDescription);
+                var source = CommandHelpEmitter.EmitAllHelpMethods(deduplicated, globalOpts, version, rootDescription, catalog.Help);
                 spc.AddSource("CommandHelp.g.cs", SourceText.From(source, Encoding.UTF8));
             }
             catch (System.Exception ex)
@@ -334,7 +336,6 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 }
                 var source = CliApplicationBuilderEmitter.EmitCliApplication(deduplicated, globalOpts);
                 spc.AddSource("CliApplication.g.cs", SourceText.From(source, Encoding.UTF8));
-                spc.AddSource("OutputOptions.g.cs", SourceText.From(OutputFormatterEmitter.EmitOutputOptionsParser(), Encoding.UTF8));
             }
             catch (System.Exception ex)
             {
@@ -363,22 +364,19 @@ public sealed class CommandGenerator : IIncrementalGenerator
             }
         });
 
-        // 为 [Output] 类型生成 JSON context、Markdown 渲染器和 IOutputFormatter 实现。
-        // OutputFormatter 始终生成（即使没有 [Output] 类型），保证 DI 注册永远可解析。
-        context.RegisterSourceOutput(allOutputTypes, (spc, models) =>
-        {
-            try
+        context.RegisterSourceOutput(allCommandClasses.Combine(manualOutputs).Combine(formats).Combine(pluginSettings),
+            static (spc, data) =>
             {
-                var closure = BuildOutputClosure(models, spc);
-                spc.AddSource("OutputFormatter.g.cs", SourceText.From(OutputFormatterEmitter.EmitOutputFormatter(closure), Encoding.UTF8));
-            }
-            catch (System.Exception ex)
-            {
-                spc.ReportDiagnostic(Diagnostic.Create(
-                    GenerationFailure,
-                    Location.None, ex.GetType().Name));
-            }
-        });
+                var (((commands, manual), catalog), settings) = data;
+                catalog.ReportDiagnostics(spc);
+                if (!settings.Enabled)
+                    spc.AddSource("OutputOptions.g.cs", SourceText.From(OutputOptionsEmitter.Emit(catalog), Encoding.UTF8));
+
+                var results = commands.OfType<CommandClassModel>().SelectMany(c => c.Methods)
+                    .Select(m => m.ResultType).Concat(manual).OfType<ITypeSymbol>();
+                var emitter = new OutputFormatterEmitter(spc, catalog);
+                spc.AddSource("OutputFormatter.g.cs", SourceText.From(emitter.Emit(results), Encoding.UTF8));
+            });
     }
 
     private enum ApplicationFacade { None, Available, NeedsBuildExtension, AcceptsServiceCatalog, AcceptsOptions }
@@ -523,6 +521,9 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 continue;
 
             var signature = method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+            var awaitable = method.ReturnType is INamedTypeSymbol named &&
+                named.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks" &&
+                named.Name is "Task" or "ValueTask";
             var methodModel = new CommandMethodModel
             {
                 Id = GeneratedIdentifier.ForMethod(signature),
@@ -532,7 +533,9 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 ContainingType = model.ContainingType,
                 Summary = "",
                 Location = method.Locations.FirstOrDefault(),
-                ReturnType = method.ReturnType.ToDisplayString(FullyQualifiedFormat),
+                AwaitReturn = awaitable,
+                ResultType = awaitable ? ((INamedTypeSymbol)method.ReturnType).TypeArguments.FirstOrDefault()
+                    : method.ReturnsVoid ? null : method.ReturnType,
             };
 
             // 从方法语法节点提取 XML 文档
@@ -600,7 +603,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
             }
 
             methodModel.CanRunDirectly = plainClass && !method.IsAsync && !method.IsStatic &&
-                (method.ReturnsVoid || method.ReturnType.SpecialType == SpecialType.System_Int32) &&
+                method.ReturnsVoid &&
                 methodModel.Filters.Count == 0 && methodModel.Parameters.All(p => !p.IsExcluded &&
                     (p.SpecialType == SpecialType.System_String || CommandArgsEmitter.ParseType(p.SpecialType) != null));
             model.Methods.Add(methodModel);
@@ -675,7 +678,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
         {
             case "System.Threading.CancellationToken":
             case "SuperCli.CommandExecuteContext":
-            case "SuperCli.IOutputFormatter":
+            case "SuperCli.IOutput":
                 return true;
             default:
                 return false;
@@ -1080,284 +1083,6 @@ public sealed class CommandGenerator : IIncrementalGenerator
                 return true;
         }
         return false;
-    }
-
-    // ===== [Output] type discovery + closure =====
-
-    private static OutputTypeModel? BuildOutputTypeModel(GeneratorSyntaxContext context)
-    {
-        var typeDecl = (TypeDeclarationSyntax)context.Node;
-        var semanticModel = context.SemanticModel;
-        var typeSymbol = semanticModel.GetDeclaredSymbol(typeDecl) as INamedTypeSymbol;
-
-        if (typeSymbol is null) return null;
-
-        bool hasOutput = false;
-        foreach (var attr in typeSymbol.GetAttributes())
-        {
-            if (attr.AttributeClass is null) continue;
-            var attrName = attr.AttributeClass.ToDisplayString(FullyQualifiedFormat);
-            if (attrName == OutputAttributeFullName) { hasOutput = true; break; }
-        }
-        if (!hasOutput) return null;
-
-        var model = new OutputTypeModel
-        {
-            FullyQualifiedType = "global::" + typeSymbol.ToDisplayString(FullyQualifiedFormat),
-            SimpleName = typeSymbol.Name,
-            IsValueType = typeSymbol.IsValueType,
-            Location = typeDecl.GetLocation(),
-        };
-
-        foreach (var member in typeSymbol.GetMembers())
-        {
-            if (member is not IPropertySymbol property) continue;
-            if (property.DeclaredAccessibility != Accessibility.Public) continue;
-            if (property.IsStatic) continue;
-            if (property.GetMethod is null) continue;
-
-            var propType = property.Type;
-            var (isCollection, elemType) = TryGetCollectionElement(propType);
-
-            // Unwrap Nullable<T> so SpecialType is the underlying type (for correct JSON writer dispatch).
-            var (effectiveType, isNullableValue) = UnwrapNullable(propType);
-
-            // For collection elements, also unwrap so element special-type/enum are correct.
-            var (effectiveElem, _) = elemType is null ? (null, false) : UnwrapNullable(elemType);
-
-            model.Properties.Add(new OutputPropertyModel
-            {
-                Name = property.Name,
-                FullyQualifiedType = "global::" + propType.ToDisplayString(FullyQualifiedFormat),
-                SpecialType = effectiveType.SpecialType,
-                IsScalar = IsScalarType(propType),
-                IsEnum = effectiveType.TypeKind == TypeKind.Enum,
-                IsNullableValue = isNullableValue,
-                IsCollection = isCollection,
-                IsArray = propType is IArrayTypeSymbol,
-                ElementFullyQualifiedType = elemType is null ? "" : "global::" + elemType.ToDisplayString(FullyQualifiedFormat),
-                ElementIsScalar = elemType is not null && IsScalarType(elemType),
-                ElementSpecialType = effectiveElem?.SpecialType ?? SpecialType.None,
-                ElementIsEnum = effectiveElem is not null && effectiveElem.TypeKind == TypeKind.Enum,
-                IsRawJson = IsRawJsonType(propType),
-            });
-        }
-
-        return model;
-    }
-
-    /// <summary>
-    /// Computes the serialization closure: each [Output] type T plus its List&lt;T&gt; and T[],
-    /// plus transitively any nested [Output] property types. Non-[Output] reference-type properties
-    /// that are neither scalar nor a collection of scalars produce SCOUT001 (error), because reflecting
-    /// over arbitrary types would break Native AOT trimming.
-    /// </summary>
-    private static ImmutableArray<OutputClosureEntry> BuildOutputClosure(
-        ImmutableArray<OutputTypeModel?> models,
-        SourceProductionContext spc)
-    {
-        var byFqn = new Dictionary<string, OutputTypeModel>(System.StringComparer.Ordinal);
-        foreach (var m in models)
-        {
-            if (m is null) continue;
-            if (!byFqn.ContainsKey(m.FullyQualifiedType))
-                byFqn[m.FullyQualifiedType] = m;
-        }
-
-        var entries = new List<OutputClosureEntry>();
-        var processed = new HashSet<string>(System.StringComparer.Ordinal);
-        var queue = new Queue<string>();
-
-        foreach (var fqn in byFqn.Keys.OrderBy(k => k, System.StringComparer.Ordinal))
-            queue.Enqueue(fqn);
-
-        while (queue.Count > 0)
-        {
-            var fqn = queue.Dequeue();
-            if (!byFqn.TryGetValue(fqn, out var model)) continue;
-            if (!processed.Add(fqn)) continue;
-
-            var scalarEntry = BuildScalarEntry(model, byFqn, queue, spc);
-            entries.Add(scalarEntry);
-
-            // List<T>
-            var listFqn = $"System.Collections.Generic.List<{fqn}>";
-            if (processed.Add(listFqn))
-            {
-                entries.Add(new OutputClosureEntry
-                {
-                    Kind = OutputClosureKind.Collection,
-                    TypeFqn = listFqn,
-                    SimpleName = model.SimpleName,
-                    MarkdownMethodName = model.SimpleName + "List",
-                    Element = scalarEntry,
-                });
-            }
-
-            // T[]
-            var arrayFqn = fqn + "[]";
-            if (processed.Add(arrayFqn))
-            {
-                entries.Add(new OutputClosureEntry
-                {
-                    Kind = OutputClosureKind.Collection,
-                    TypeFqn = arrayFqn,
-                    SimpleName = model.SimpleName,
-                    MarkdownMethodName = model.SimpleName + "Array",
-                    Element = scalarEntry,
-                });
-            }
-        }
-
-        return entries.ToImmutableArray();
-    }
-
-    private static OutputClosureEntry BuildScalarEntry(
-        OutputTypeModel model,
-        Dictionary<string, OutputTypeModel> byFqn,
-        Queue<string> queue,
-        SourceProductionContext spc)
-    {
-        var entry = new OutputClosureEntry
-        {
-            Kind = OutputClosureKind.Scalar,
-            TypeFqn = model.FullyQualifiedType,
-            SimpleName = model.SimpleName,
-            MarkdownMethodName = model.SimpleName,
-        };
-
-        foreach (var prop in model.Properties)
-        {
-            var cp = new OutputClosureProperty { Name = prop.Name };
-
-            if (prop.IsRawJson)
-            {
-                // Raw JSON passthrough (System.Text.Json.JsonElement) — a distinct kind emitted via
-                // GetRawText(); must be classified here, before IsScalar, so it never reaches the
-                // nested-[Output]/SCOUT001 path.
-                cp.IsRawJson = true;
-            }
-            else if (prop.IsScalar)
-            {
-                cp.IsScalar = true;
-                cp.SpecialType = prop.SpecialType;
-                cp.IsEnum = prop.IsEnum;
-                cp.IsNullableValue = prop.IsNullableValue;
-            }
-            else if (prop.IsCollection)
-            {
-                var elemFqn = prop.ElementFullyQualifiedType;
-                if (!string.IsNullOrEmpty(elemFqn) && byFqn.ContainsKey(elemFqn))
-                {
-                    // Collection of [Output] types — reference the matching List/Array renderer.
-                    var suffix = prop.IsArray ? "Array" : "List";
-                    cp.IsCollection = true;
-                    cp.IsArray = prop.IsArray;
-                    cp.CollectionMarkdownMethodName = byFqn[elemFqn].SimpleName + suffix;
-                    cp.CollectionElementSimpleName = byFqn[elemFqn].SimpleName;
-                    queue.Enqueue(elemFqn);
-                }
-                else if (prop.ElementIsScalar)
-                {
-                    // Collection of scalars (primitives/enums) — single source of truth via IsScalarType.
-                    cp.IsCollection = true;
-                    cp.IsArray = prop.IsArray;
-                    cp.CollectionElementIsScalar = true;
-                    cp.ElementSpecialType = prop.ElementSpecialType;
-                    cp.ElementIsEnum = prop.ElementIsEnum;
-                }
-                else
-                {
-                    ReportNonOutputProperty(spc, model, prop, elemFqn.Length > 0 ? elemFqn : prop.FullyQualifiedType);
-                }
-            }
-            else
-            {
-                // Non-scalar, non-collection reference type
-                if (byFqn.ContainsKey(prop.FullyQualifiedType))
-                {
-                    cp.NestedMarkdownMethodName = byFqn[prop.FullyQualifiedType].SimpleName;
-                    queue.Enqueue(prop.FullyQualifiedType);
-                }
-                else
-                {
-                    ReportNonOutputProperty(spc, model, prop, prop.FullyQualifiedType);
-                }
-            }
-
-            entry.Properties.Add(cp);
-        }
-
-        return entry;
-    }
-
-    private static void ReportNonOutputProperty(
-        SourceProductionContext spc, OutputTypeModel model, OutputPropertyModel prop, string typeFqn)
-    {
-        spc.ReportDiagnostic(Diagnostic.Create(
-            new DiagnosticDescriptor(
-                "SCOUT001",
-                "Non-[Output] reference type inside an [Output] type",
-                "[Output] type '{0}' has a property '{1}' of type '{2}' that is not marked [Output] and is not a scalar or a collection of scalars. Mark the type [Output]. (Native AOT requires every serialized type to be known at compile time.)",
-                "SuperCli",
-                DiagnosticSeverity.Error,
-                true),
-            model.Location ?? Location.None,
-            model.FullyQualifiedType, prop.Name, typeFqn));
-    }
-
-    private static readonly HashSet<string> CollectionTypeNames = new(System.StringComparer.Ordinal)
-    {
-        "List", "IList", "ICollection", "IEnumerable", "IReadOnlyList", "IReadOnlyCollection",
-        "HashSet", "ISet", "Queue", "Stack", "LinkedList", "SortedSet"
-    };
-
-    private static (bool isCollection, ITypeSymbol? element) TryGetCollectionElement(ITypeSymbol type)
-    {
-        if (type is IArrayTypeSymbol array)
-            return (true, array.ElementType);
-
-        if (type is INamedTypeSymbol named && named.Arity == 1)
-        {
-            if (named.OriginalDefinition?.Name is { } name && CollectionTypeNames.Contains(name))
-                return (true, named.TypeArguments[0]);
-        }
-        return (false, null);
-    }
-
-    private static bool IsScalarType(ITypeSymbol type)
-    {
-        var effective = type;
-        if (type is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-            effective = nullable.TypeArguments[0];
-
-        if (effective.TypeKind == TypeKind.Enum) return true;
-
-        return effective.SpecialType switch
-        {
-            SpecialType.System_Boolean or SpecialType.System_Byte or SpecialType.System_SByte
-            or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32
-            or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
-            or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal
-            or SpecialType.System_Char or SpecialType.System_String
-            or SpecialType.System_DateTime => true,
-            _ => effective.ToDisplayString(FullyQualifiedFormat) is "System.DateTimeOffset"
-                                                  or "System.Guid"
-                                                  or "System.TimeSpan"
-        };
-    }
-
-    /// <summary>
-    /// 判断类型是否为原始 JSON 透传类型 <c>System.Text.Json.JsonElement</c>。
-    /// <para>
-    /// <see cref="JsonElement"/> 的 <see cref="SpecialType"/> 为 <see cref="SpecialType.None"/>，无法用
-    /// <see cref="SpecialType"/> 匹配，因此按完全限定 display string 识别（与 DateTimeOffset/Guid/TimeSpan 同款处理）。
-    /// 仅匹配非空 <c>JsonElement</c>（struct 本身已能表示 null/undefined，无需 <c>Nullable&lt;T&gt;</c>）。
-    /// </para>
-    /// </summary>
-    private static bool IsRawJsonType(ITypeSymbol type)
-    {
-        return type.ToDisplayString(FullyQualifiedFormat) == "System.Text.Json.JsonElement";
     }
 
     /// <summary>

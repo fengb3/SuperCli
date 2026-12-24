@@ -1,7 +1,11 @@
 namespace SuperCli.Plugins;
 
 public sealed record HostCommandCatalog(string Description, string Version, HostGlobalOption[] GlobalOptions,
-    PluginGroup[] Groups, HostCommand[] Commands);
+    PluginGroup[] Groups, HostCommand[] Commands)
+{
+    public string[] OutputFormats { get; init; } = PluginManifest.LegacyOutputFormats;
+    public string OutputHelp { get; init; } = "Output format: json or markdown (default: json)";
+}
 
 public sealed record HostGlobalOption(string Name, string? ShortName, string Help)
 {

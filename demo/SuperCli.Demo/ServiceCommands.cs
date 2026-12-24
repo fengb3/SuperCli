@@ -14,15 +14,15 @@ internal partial class ServiceCommands(IPluginGreeting? greeting = null)
 {
     /// <summary>Ask the plugin to greet someone on behalf of this host.</summary>
     [Command("greet")]
-    public int Greet([Argument] string name)
+    public void Greet([Argument] string name, CommandExecuteContext context)
     {
         if (greeting is null)
         {
             Console.Error.WriteLine("Install SuperCli.Demo.Plugin to run this command.");
-            return 1;
+            context.ExitCode = 1;
+            return;
         }
 
         Console.WriteLine(greeting.Greet(name));
-        return 0;
     }
 }

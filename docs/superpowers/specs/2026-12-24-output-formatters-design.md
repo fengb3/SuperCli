@@ -4,11 +4,11 @@
 
 **已选方案**　源生成器为每个可用的模型和格式组合生成强类型写入方法。运行时根据 `--output` 选择格式，调用点使用具体 Formatter 类型。接受更多生成代码，避免逐属性反射、装箱和接口分发。
 
-**本次草案的进度**　已对比三种 Native AOT 实现，并把已有 JSON 写入路径切到具体类型 Formatter，保持原有命令、`[Output]`、`IOutputFormatter.Serialize` 和 Markdown 行为。下文的[显式多态](#显式多态)与[异步流](#异步流)已确定设计，尚未实现。
+**本次草案的进度**　已实现全局格式配置、普通结果自动输出、通用与精确特化 Formatter、显式多态、异步流和宿主插件格式校验。示例见 [OutputDemo](../../../demo/SuperCli.OutputDemo)。本分支包含破坏性改动，版本号待发布前确认。
 
 ## 希望开发者怎样使用
 
-应用统一声明输出格式。普通命令返回业务数据，开发者无需在方法中检查格式或写 stdout。下面是目标用法。
+应用统一声明输出格式。普通命令返回业务数据，开发者无需在方法中检查格式或写 stdout。例如以下命令。
 
 ```csharp
 [assembly: DefaultOutputFormat("text")]
@@ -36,11 +36,11 @@ public sealed class ServerCommand(IServerService service)
 | `IAsyncEnumerable<T>` | 优先匹配整个流的精确特化，否则由生成代码逐项异步写出 |
 | 手动输出 | 保留可选的 `IOutput` 服务，通常与无结果命令搭配，避免重复输出 |
 
-旧的 `int` 和 `Task<int>` 退出码语义会发生破坏性变化。迁移时需要逐个检查应用和插件命令，尤其是返回成功码 0 的方法。入口的 `RunAsync`、`RunOnceAsync` 仍然返回进程退出码。直接调用优化、普通 DI 管线和插件入口必须一致。
+旧的 `int` 和 `Task<int>` 返回值现在都会输出到 stdout。迁移时需要逐个检查应用和插件命令，尤其是返回成功码 0 的方法。入口的 `RunAsync`、`RunOnceAsync` 仍然返回进程退出码。直接调用优化、普通 DI 管线和插件入口必须一致。
 
 ## 全局格式与发现
 
-- `[DefaultOutputFormat]` 指定应用默认值。未声明时默认 JSON。未配置应用继续暴露 JSON 和 Markdown。示例中的 Text 和后续新增内置格式如何默认启用，需兼顾既有帮助和脚本。
+- `[DefaultOutputFormat]` 指定应用默认值。未声明时默认 JSON。未配置应用继续暴露 JSON 和 Markdown。首批内置格式为 `json`、`markdown`、`text`、`jsonl`。未配置白名单时，额外启用应用通用 Formatter 和显式指定的默认格式。单个特化不会自行启用新格式。CSV、XML 可由应用扩展。
 - `[EnabledOutputFormats]` 是可选的全局白名单。先只支持应用级配置。根、分组和叶命令使用同一份选项定义，命令不能覆盖或禁用某个格式。
 - 源生成器扫描应用项目中实现 Formatter 契约的具体类，读取 `[OutputFormat("markdown", "md")]` 中的名称和别名。内置实现由框架提供，无需应用逐个注册。依赖由当前调用的服务作用域解析。
 - 单一格式表驱动默认值、帮助、校验和错误提示。生成阶段诊断空名称、名称或别名冲突、未知格式、默认值未启用，以及已启用格式无法处理某个自动输出结果的情况。
@@ -59,25 +59,25 @@ flowchart LR
     G --> H[具体类型 Formatter]
 ```
 
-1. 从命令签名解包 `Task<T>` 或 `ValueTask<T>`，保留完整的声明结果类型用于匹配。按类型符号去重，递归分析集合元素、异步流元素和嵌套属性。目标是取消 `[Output]` 的必需性并移除旧标注。手动输出中无法静态推导的类型需有明确诊断。
-2. 通用 `IOutputFormatter` 提供对象、集合、空值及各基础类型的写入操作。接口用于发现和校验。生成代码使用具体类型参数和编译期字段名。具体方法签名及表格列头协议随实现核定。
+1. 从命令签名解包 `Task<T>` 或 `ValueTask<T>`，保留完整的声明结果类型用于匹配。按类型符号去重，递归分析集合元素、异步流元素和嵌套属性。已移除 `[Output]`。手动输出调用必须能静态推导出类型。
+2. 通用 `IOutputFormatter` 提供对象、集合、空值及各基础类型的写入操作。接口用于发现和校验。生成代码使用具体类型参数和编译期字段名。应用可继承 [OutputFormatterBase](../../../src/SuperCli/Output/IOutputFormatter.cs) 复用默认实现。`BeginArray` 接收扁平对象的属性列名，嵌套和多态集合不预设列头。
 3. 支持 `IOutputFormatter<T>` 精确特化。优先顺序为应用特化、内置特化、应用通用、内置通用。同级重复报错。特化只改变某个模型的渲染，不能改变命令可见的格式集合。`Server` 与 `List<Server>` 是不同的结果类型。
 4. 对于编译期已知的命令结果，直接调用该类型的输出方法。多个命令返回同一种类型时复用方法。一次输出只选择一次格式，整批记录复用同一 Formatter。保留必要的运行时类型分发，暂缓优化类型 switch 的搜索顺序。
 5. 在命令调用作用域内完成写入，执行一次业务方法。结果写 stdout，诊断写 stderr。保持 Native AOT 可裁剪，不在运行时枚举属性或动态构造泛型。
 
-以生成的普通对象写入方法为例。这里的 `OutputJsonFormatter` 是内部具体类型，格式选择已经完成。
+以生成的普通对象写入方法为例。这里省略空值和嵌套深度检查，格式选择已经完成。
 
 ```csharp
 internal static void WriteServer(OutputJsonFormatter w, Server v)
 {
-    w.BeginObject();
+    w.BeginObject(null, "Server");
     w.WriteString("name", v.Name);
     w.WriteInt32("port", v.Port);
     w.EndObject();
 }
 ```
 
-JSON 保留已有缩进、属性名、枚举和可空值处理，`JsonElement` 保留原始结构，未初始化值写为 JSON null。第一步沿用 `Utf8JsonWriter`、`MemoryStream` 和最终字符串转换，便于独立验证。后续开放自定义通用格式时应将模型访问与具体格式语法分开。
+JSON 保留已有缩进、属性名、枚举和可空值处理，`JsonElement` 保留原始结构，未初始化值写为 JSON null。内置 JSON 与 JSONL 使用同一个具体类型，`Utf8JsonWriter` 将数据写入可复用的 `ArrayBufferWriter<byte>`。异步流每次刷新只转写待输出的字节。JSONL 重新写出原始 JSON 的各个标记，避免缩进产生额外物理行。
 
 ## 显式多态
 
@@ -128,7 +128,7 @@ public sealed record Completed(string Result, int Tokens) : AgentEvent;
 | `mib run "任务" --output json` | 应用的 JSON 特化从 `Completed` 取最终结果和用量，写出一个对象 |
 | `mib run "任务" --output jsonl` | 内置 JSONL 逐条写出完整事件，含类型标识，每条换行并刷新 |
 
-同一组事件在 JSONL 下的预期 stdout 如下。
+下面展示对应的两行 JSONL，便于阅读已将 Unicode 转义还原成中文。
 
 ```jsonl
 {"type":"text_delta","text":"你好"}
@@ -156,15 +156,26 @@ public sealed record Completed(string Result, int Tokens) : AgentEvent;
 
 Concrete 的 JSON 配对耗时差异在本轮波动范围内，完整序列化每份结果多分配 24 B。100 个 JSON 模型的字段转发均已内联。Markdown 单对象逐轮配对耗时中位数增加 21%，双格式体积下降也包含 Markdown 字符串拼接实现变化。以上是独立原型数据，不能外推到任意模型或完整 CLI。
 
-## 后续工作与验收
+## 当前实现的 Native AOT 验证
 
-- [x] 三种方案对照，检查生成代码、逐字节输出、托管分配和 Native AOT 发布体积。
-- [x] 内置 JSON 使用具体 Formatter，保留旧命令兼容性作为过渡。[生成器测试](../../../tests/SuperCli.PluginTests/ConcreteOutputTests.cs)验证类型绑定和嵌套精度，[集成测试](../../../tests/SuperCli.IntegrationTests/OutputTests.cs)覆盖对象、数组和列表、可空值、枚举及原始 JSON。
-- [ ] 统一全局格式表、帮助与诊断，测试默认值、别名、非法值、`--` 边界和调用隔离。
-- [ ] 自动绑定普通返回值并迁移退出码。覆盖直接执行、过滤器、DI、插件和下游迁移示例。
-- [ ] 开放通用 Formatter 和精确特化，迁移 Markdown，确定 Text、CSV 等内置格式的首批范围。对旧的手动序列化接口提供迁移说明。
-- [ ] 验证基类和接口的显式多态、未声明时的属性边界、异构嵌套集合、标识冲突及未知派生类型。覆盖特化优先级和 Native AOT 路径。
-- [ ] 验证通用异步流和整条流的特化。让生产者发出首条事件后等待，确认消费者在任务完成前已读到一条可解析的 JSONL 记录，再放行后续事件。
-- [ ] 覆盖空流、单次枚举、慢写入、取消和中途异常，检查枚举器与 DI 作用域的释放顺序以及下一次调用的默认格式。
-- [ ] 明确宿主与插件支持集合不一致时的处理。当前插件请求仅接受 JSON 和 Markdown，必须同步考虑清单、帮助和请求校验，避免在执行后才报格式错误。
-- [ ] 运行集成测试和 Native AOT 验证，复测正式实现。发布前确认版本号和破坏性更新说明，再统一更新两个包的共享版本。
+在 Windows x64 上使用 Release 和 `JsonSerializerIsReflectionEnabledByDefault=false` 发布两个示例。主 Demo 从本分支过渡实现的 4,066.5 KiB 增至 4,109 KiB，增加 42.5 KiB。数值仅计 EXE，包含示例命令和框架的全部变化。对照 `server list`、`server port`、`server services`、`record list`、`record page`，五份 JSON 与迁移前逐字节一致。检查主 Demo 的 Native AOT 目标文件，`PortInfo` 的数值和字符串字段直接调用 `Utf8JsonWriter`，`JsonElement` 保留具体类型的 `WriteRawJson` 调用。
+
+[OutputDemo](../../../demo/SuperCli.OutputDemo) 的 EXE 为 3,467 KiB。运行 `mib run 你好 --pause --output jsonl`，保持 stdin 打开，读到可解析的 `text_delta` 后才写入换行。进程随后写出 `completed` 并正常退出。Text 同样在放行前读到了增量。空流、JSON 特化、通用 JSON 数组和中途异常也在本机原生程序上验证。
+
+## 从 0.3.0 迁移
+
+1. 删除 DTO 上的 `[Output]`。把 `Console.WriteLine(formatter.Serialize(value))` 换成 `return value`，更新方法的返回类型。只有需要手动控制时才注入 `IOutput` 并调用 `await output.WriteAsync(value)`。不要再返回同一份结果。
+2. 检查命令里的 `return 0` 和其他整数退出码。成功且不输出时改成 `void`、`Task` 或 `ValueTask`，失败时设置 `context.ExitCode` 或抛 `CommandExitException`。`RunOnceAsync` 的直接调用路径仅用于满足条件的同步 `void` 命令。
+3. 旧的 `IOutputFormatter.Serialize` 已移除。通用格式实现 `IOutputFormatter` 的公开方法，特化实现 `IOutputFormatter<T>.WriteAsync(T, TextWriter, CancellationToken)`。在具体实现上标注 `[OutputFormat]`，由生成器完成注册和绑定。每次输出从本次命令的 DI 作用域创建一个 Formatter。
+4. 宿主按自己的格式表将别名规范化后发送到插件。声明命令的插件必须支持宿主启用的全部规范名，否则宿主构建时报告错误。纯服务插件不受此约束。旧版 v2 清单省略 `outputFormats` 时按 JSON 和 Markdown 处理。新增格式时同步更新宿主、插件和清单。
+5. 如果脚本比较 Markdown 全文，注意自动输出结尾少了手工 `WriteLine` 附加的空行。嵌套集合可能增加字段标题，空集合会显示 `_No items._`。扁平表格里的空记录按列显示 `(none)`。
+
+## 验收
+
+- [x] 对比三种 Native AOT 原型，保留可复现基准和原始数据。
+- [x] [格式配置](../../../tests/SuperCli.PluginTests/OutputFormatTests.cs)覆盖默认值、别名、非法值、帮助、参数边界及插件兼容性。
+- [x] [命令结果](../../../tests/SuperCli.PluginTests/OutputBindingTests.cs)覆盖两种入口、整数数据与退出码、通用 Formatter、特化和手动输出。[生成器测试](../../../tests/SuperCli.PluginTests/ConcreteOutputTests.cs)验证具体类型绑定和嵌套精度。
+- [x] [显式多态](../../../tests/SuperCli.PluginTests/OutputPolymorphismTests.cs)与[模型诊断](../../../tests/SuperCli.PluginTests/OutputShapeTests.cs)覆盖基类、接口、未登记类型、异构嵌套集合与标识冲突。
+- [x] [子进程流测试](../../../tests/SuperCli.IntegrationTests/OutputStreamTests.cs)验证生产者等待时可读到完整首行，以及空流、多行原始 JSON、异常和整条流特化。
+- [x] [生命周期测试](../../../tests/SuperCli.PluginTests/OutputLifetimeTests.cs)覆盖背压、取消、单次枚举、作用域释放和后续调用的格式重置。
+- [ ] 发布前单独复测正式实现的性能与体积，确认版本号与迁移说明，再统一更新两个包的共享版本。

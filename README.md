@@ -69,7 +69,7 @@ using SuperCli;
 return await CliApplication.RunOnceAsync(args);
 ```
 
-For simple synchronous `int` or `void` commands, generated C# binds the arguments and calls
+For simple synchronous `void` commands, generated C# binds the arguments and calls
 the method directly. That path skips container creation and the Ctrl+C handler.
 It requires a stateless command class with an implicit constructor and no filters,
 framework parameters or disposal requirements. Global options and declared
@@ -92,7 +92,7 @@ dotnet run -- calc mul --x 3 --y 4
 
 ### Method Parameters
 
-All method parameters become CLI options in `--kebab-case`. For example, a parameter named `outputDir` becomes `--output-dir` on the command line.
+By default, method parameters become CLI options in `--kebab-case`. For example, a parameter named `outputDir` becomes `--output-dir` on the command line. SuperCli supplies `CommandExecuteContext`, `CancellationToken` and `IOutput` parameters for the current invocation.
 
 ```csharp
 [Command("greet")]
@@ -148,6 +148,72 @@ XML doc comments on command classes and methods are automatically used as help t
 public void Add(int x, int y) { ... }
 ```
 
+## Command results and output formats
+
+> This branch introduces breaking changes after 0.3.0. An integer returned from a
+> command is written to stdout as data. Set `CommandExecuteContext.ExitCode` or
+> throw `CommandExitException` to report failure. The application entry points
+> still return the process exit code.
+
+Return a value from a command to write it once. SuperCli unwraps `Task<T>` and
+`ValueTask<T>`. Commands returning `void`, `Task` or `ValueTask` write nothing automatically.
+
+```csharp
+using SuperCli;
+using SuperCli.Attributes;
+
+[assembly: DefaultOutputFormat("text")]
+[assembly: EnabledOutputFormats("text", "json", "markdown", "jsonl")]
+
+public sealed record Server(string Name, int Port);
+
+[Command("server")]
+public class Servers
+{
+    [Command("get")]
+    public Server Get() => new("web-01", 443);
+
+    [Command("check")]
+    public void Check(int port, CommandExecuteContext context)
+        => context.ExitCode = port is > 0 and <= 65535 ? 0 : 1;
+}
+```
+
+`app server get --output json` writes a JSON object. Without configuration the
+default is JSON and Markdown is also enabled. The optional assembly attributes
+apply to every command. The generator discovers application formatters by
+`[OutputFormat]` and their implemented contracts.
+
+- Derive from `OutputFormatterBase` or implement `IOutputFormatter` to support all
+  models. A general format such as `[OutputFormat("report", "r")]` also registers its alias.
+- Implement `IOutputFormatter<Server>` to customize one declared result type.
+  A list of servers still uses the general formatter. Dependencies are resolved
+  in the current command scope.
+- For a base class or interface, list subtypes with `[JsonDerivedType]`. Use
+  `[JsonPolymorphic]` to choose the JSON discriminator property. Without a list,
+  only properties of the declared type are written.
+- Return `IAsyncEnumerable<T>` to stream results. JSON writes an array. JSONL
+  flushes one complete line per item. An exact `IOutputFormatter<IAsyncEnumerable<T>>`
+  takes ownership of the entire stream, including enumeration and flushing.
+
+When upgrading, remove `[Output]` from DTOs and replace
+`Console.WriteLine(formatter.Serialize(value))` with `return value`. For manual
+output, inject `IOutput` and use `await output.WriteAsync(value)` in a command
+without an automatic result. Calls must use a statically known type.
+Command plugins must support every format enabled by the host. Rebuild plugins
+and regenerate their manifests when adding formats.
+Markdown snapshots may change. The extra blank line from a surrounding
+`WriteLine` disappears, nested collections can include a field heading, and empty
+collections display `_No items._`.
+
+Try the [streaming example](demo/SuperCli.OutputDemo) with the same command in three formats.
+
+```bash
+dotnet run --project demo/SuperCli.OutputDemo -- mib run hello
+dotnet run --project demo/SuperCli.OutputDemo -- mib run hello --output json
+dotnet run --project demo/SuperCli.OutputDemo -- mib run hello --output jsonl
+```
+
 ## Global Options
 
 Define a class with `[GlobalOptions]` and mark properties with `[Option]`:
@@ -159,8 +225,8 @@ public class MyGlobalOptions
     [Option("--verbose", ShortName = "-v")]
     public bool Verbose { get; set; }
 
-    [Option("--output-format", ShortName = "-of")]
-    public string OutputFormat { get; set; } = "text";
+    [Option("--profile", ShortName = "-p")]
+    public string Profile { get; set; } = "local";
 }
 ```
 
@@ -168,7 +234,7 @@ Global options are parsed before command dispatch, are available via DI in comma
 
 ```bash
 app --verbose calc add --x 1 --y 2
-app -v -of json calc add --x 1 --y 2
+app -v -p dev calc add --x 1 --y 2
 ```
 
 After the command path, `--` ends option, argument and help parsing. For example,
@@ -176,7 +242,7 @@ After the command path, `--` ends option, argument and help parsing. For example
 read the separator and the remaining tokens in `CommandExecuteContext.Arguments`.
 
 Each `RunAsync` call has its own DI scope. By default, the command and filters
-share that call's context, global options and output formatter. If you previously
+share that call's context, global options and `IOutput` service. If you previously
 injected any of these into a singleton, pass the per-call values to it instead.
 
 Inject the global options through the command constructor.
@@ -248,6 +314,8 @@ The context object carries:
 | `CommandDepth` | How deep in the command tree |
 | `CancellationToken` | Cancelled on `Ctrl+C` |
 | `ParsedArgs` | The parsed argument object |
+| `OutputFormat` | Canonical name of the selected format |
+| `ExitCode` | Process exit code, initially zero |
 | `Items` | Dictionary for cross-filter data |
 
 ## Built-in Flags
@@ -256,6 +324,7 @@ The context object carries:
 |---|---|---|
 | `--help` / `-h` / `-?` | Every level | Show contextual help |
 | `--version` | Root only | Output version from `$(Version)` MSBuild property |
+| `--output <format>` | Every level | Choose an enabled format for this invocation |
 
 ```bash
 app --help              # Show all top-level commands
@@ -358,6 +427,9 @@ CommandGenerator (IIncrementalGenerator)
     │
     ├── CommandFilterEmitter     → CommandFiltersPipelines.g.cs
     │   (middleware chain builder)
+    │
+    ├── OutputFormatterEmitter   → OutputFormatter.g.cs
+    │   (format selection and strongly typed output)
     │
     └── CommandDispatchEmitter   → CommandDispatch.g.cs
         (prefix tree → nested switch/case routing)

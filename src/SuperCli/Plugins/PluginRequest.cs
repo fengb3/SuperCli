@@ -9,7 +9,7 @@ internal sealed record PluginRequest(string CatalogId, string[] Path, string[] A
 {
     internal byte[] ToUtf8() => JsonSerializer.SerializeToUtf8Bytes(this, PluginRequestJson.Default.PluginRequest);
 
-    internal static PluginRequest Read(ReadOnlySpan<byte> bytes)
+    internal static PluginRequest Read(ReadOnlySpan<byte> bytes, string[] outputFormats)
     {
         PluginRequest? request;
         try
@@ -28,7 +28,7 @@ internal sealed record PluginRequest(string CatalogId, string[] Path, string[] A
         if (request.Args == null || request.Args.Any(a => a == null) ||
             !request.Args.AsSpan().StartsWith(request.Path))
             throw new PluginRequestException("Plugin request args must contain strings and start with the command path.");
-        if (request.OutputFormat is not ("json" or "markdown"))
+        if (!outputFormats.Contains(request.OutputFormat, StringComparer.Ordinal))
             throw new PluginRequestException($"Invalid plugin request output format '{request.OutputFormat}'.");
         return request;
     }

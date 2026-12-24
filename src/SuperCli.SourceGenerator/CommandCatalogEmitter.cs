@@ -33,7 +33,8 @@ internal static class CommandCatalogEmitter
         [DataMember(Name = "commands", Order = 5)] public Leaf[] Commands = [];
         [DataMember(Name = "imports", Order = 6)] public Import[] Imports = [];
         [DataMember(Name = "exports", Order = 7)] public Export[] Exports = [];
-        [DataMember(Name = "catalogId", Order = 8, EmitDefaultValue = false)] public string? CatalogId;
+        [DataMember(Name = "outputFormats", Order = 8, EmitDefaultValue = false)] public string[]? OutputFormats;
+        [DataMember(Name = "catalogId", Order = 9, EmitDefaultValue = false)] public string? CatalogId;
     }
 
     [DataContract]
@@ -249,7 +250,7 @@ internal static class CommandCatalogEmitter
     }
 
     internal static string EmitHost(IEnumerable<CommandClassModel> models, GlobalOptionsClassModel? globals,
-        string description, string version)
+        string description, string version, OutputFormatCatalog formats)
     {
         var catalog = Project(models, "");
         var globalOptions = globals?.Options.Select(o =>
@@ -277,18 +278,27 @@ internal static class CommandCatalogEmitter
                     new({{Literal(description)}}, {{Literal(version)}},
                         {{Elements(globalOptions)}},
                         {{Elements(groups)}},
-                        {{Elements(commands)}});
+                        {{Elements(commands)}})
+                    {
+                        OutputFormats = {{Elements(formats.Formats.Select(Literal))}},
+                        OutputHelp = {{Literal(formats.Help)}}
+                    };
 
                 {{EmitSeparatorCheck(catalog, globals).Replace("\n", "\n    ")}}
             }
             """;
     }
 
-    internal static string EmitPlugin(IEnumerable<CommandClassModel> models, string id, Import[] imports, Export[] exports, SourceProductionContext context)
+    internal static string EmitPlugin(IEnumerable<CommandClassModel> models, string id, Import[] imports, Export[] exports,
+        SourceProductionContext context, OutputFormatCatalog formats)
     {
         var catalog = Project(models, id);
         catalog.Imports = imports;
         catalog.Exports = exports;
+        // A v2 catalog with no outputFormats field supports the original JSON and Markdown.
+        // Only the set of accepted canonical names is part of the wire protocol.
+        var canonical = formats.Formats.OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        if (!canonical.SequenceEqual(["json", "markdown"])) catalog.OutputFormats = canonical;
         var serializer = new DataContractJsonSerializer(typeof(Catalog));
         using var bytes = new MemoryStream();
         serializer.WriteObject(bytes, catalog);
@@ -304,6 +314,7 @@ internal static class CommandCatalogEmitter
         source.AppendLine("internal static class PluginCatalog").AppendLine("{");
         source.AppendLine($"    public const string Id = {Literal(id)};");
         source.AppendLine($"    public const string CatalogId = {Literal(catalog.CatalogId)};");
+        source.AppendLine($"    internal static string[] OutputFormats => {Elements(canonical.Select(Literal))};");
         source.AppendLine("    public static global::System.Threading.Tasks.Task<int> InvokeAsync(string[] path, global::System.IServiceProvider sp, CommandExecuteContext context)");
         source.AppendLine("        => (ResolveCommand(path) ?? throw new global::System.ArgumentException($\"Unknown plugin command '{string.Join(\" \", path)}'.\"))(sp, context);");
         source.AppendLine("    internal static global::System.Func<global::System.IServiceProvider, CommandExecuteContext, global::System.Threading.Tasks.Task<int>>? ResolveCommand(string[] path)");

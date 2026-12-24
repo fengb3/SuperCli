@@ -15,7 +15,7 @@ public class CommandExecuteContext
     /// <summary>
     /// The active output format (<c>"json"</c>, <c>"markdown"</c>, ...) set by the framework
     /// while parsing the global <c>--output</c> option. Defaults to <c>"json"</c>.
-    /// Read by <see cref="IOutputFormatter"/> at serialization time.
+    /// Read by the generated output dispatch and <see cref="IOutput"/>.
     /// </summary>
     public string OutputFormat { get; set; } = "json";
 

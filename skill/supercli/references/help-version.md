@@ -64,7 +64,7 @@ public sealed class CliDescriptionAttribute : Attribute
 
 Properties on your `[GlobalOptions]` class appear in the Options section of help at every level
 (their XML doc / `[Option]` becomes the description). The framework's intrinsic `--output` option is
-also listed (e.g. `--output  Output format: json or markdown`). See
+also listed with enabled formats, aliases and the default at every command level. See
 [global-options.md](global-options.md).
 
 ## Version source

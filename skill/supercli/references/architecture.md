@@ -6,12 +6,13 @@ reflection-free guarantee, or find the generated code while debugging.
 ## Everything is generated at compile time
 
 When you build, the SuperCli source generator scans your code for `[Command]`, `[CommandFilter]`,
-`[GlobalOptions]`, and `[Output]`, and emits ordinary C# that does all the work:
+`[GlobalOptions]`, output declarations and formatter implementations. It emits ordinary C#.
 
 - **Routing** — a prefix tree compiled into nested `switch/case`. No attribute scan at startup.
 - **Argument parsing** — a strongly-typed args class and parser per command.
 - **Filters** — the middleware chain is wired up per command.
-- **Serialization** — per-type JSON/Markdown writers (only when you use `[Output]`).
+- **Serialization** — the declared result type selects a generated method. A format switch
+  chooses an exact specialization or a typed writer for that model and formatter.
 
 Because every type and route is known at compile time, the runtime does **zero reflection** — which
 is also why Native AOT works out of the box (see [aot.md](aot.md)).
@@ -31,7 +32,9 @@ in your project:
 | `CommandFiltersPipelines.g.cs` | The filter chain per command |
 | `CommandHelp.g.cs` | `--help` / `--version` output |
 | `GlobalOptions.g.cs` | Global-option parser (only if you have a `[GlobalOptions]` class) |
-| `OutputFormatter.g.cs`, `OutputOptions.g.cs` | `IOutputFormatter` impl + `--output` parser (only if you use `[Output]`) |
+| `OutputFormatter.g.cs` | Scoped `IOutput`, formatter registration and strongly typed result writers |
+| `OutputOptions.g.cs` | Host-side `--output` parser with enabled formats and aliases |
+| `CommandCatalog.g.cs` | Host or plugin command metadata and supported formats |
 
 Reading `CliApplication.g.cs` is the fastest way to see exactly how your app boots and how exit
 codes are mapped. Reading `CommandArgs.g.cs` shows how a specific command's options are parsed.
@@ -43,11 +46,11 @@ open), kill that process and retry the build.
 
 ## Direct calls and the filter pipeline
 
-`RunOnceAsync` can invoke eligible synchronous methods on stateless command
+`RunOnceAsync` can invoke eligible synchronous `void` methods on stateless command
 classes with an implicit constructor. The direct path shares the generated
 argument binder with the full host and passes local variables to the method.
-Calls requiring filters, framework parameters, disposal, global options or
-declared plugin services use the full host. Only the direct path skips Ctrl+C
+Calls returning data or requiring filters, framework parameters, disposal, global options
+or declared plugin services use the full host. Only the direct path skips Ctrl+C
 subscription.
 
 Each `RunAsync` call owns a fresh async DI scope. Local dispatch passes the
@@ -59,7 +62,7 @@ keeps the invocation scope registered with the plugin session. Public
 The full host runs these stages in order.
 
 ```
-Class-level filters  →  Method-level filters  →  Argument binding  →  Command method
+Class-level filters  →  Method-level filters  →  Argument binding  →  Command method  →  Write result
 ```
 
 With user filters, `ParseArgsFilter` binds the arguments when the innermost

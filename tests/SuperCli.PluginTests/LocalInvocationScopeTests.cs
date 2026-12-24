@@ -19,8 +19,8 @@ public sealed class LocalInvocationScopeTests
         [Command("scope")]
         public class Commands(IAsyncDisposable resource, IServiceProvider services)
         {
-            [Command("run")] public int Run() =>
-                ReferenceEquals(resource, services.GetRequiredService<IAsyncDisposable>()) ? 7 : 1;
+            [Command("run")] public void Run(CommandExecuteContext ctx) =>
+                ctx.ExitCode = ReferenceEquals(resource, services.GetRequiredService<IAsyncDisposable>()) ? 7 : 1;
 
             [Command("fail")] public void Fail() => throw new InvalidOperationException("command failed");
 

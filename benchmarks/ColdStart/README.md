@@ -39,6 +39,9 @@ The .NET projects reference the SuperCli runtime and generator in this checkout.
 Both .NET modes use runtime packs 10.0.16. SuperCli has two entries. The generated
 `RunOnceAsync` path can invoke both synchronous commands directly. The full host
 builds and disposes the application, including DI scope and Ctrl+C handling.
+On this branch both SuperCli entries use `void` commands. The process adapter
+reads their result from a static field to keep stdout empty and preserve
+direct dispatch. Earlier measurements predate this step.
 All probes register the same two command paths and check every bound value.
 There are no user filters, plugins, business services or file operations in the commands.
 

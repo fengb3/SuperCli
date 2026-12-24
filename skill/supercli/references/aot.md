@@ -9,8 +9,8 @@ Everything is resolved at compile time by the source generator:
 
 - **Routing** — a prefix tree compiled into nested `switch/case` (no attribute scan at startup).
 - **Argument parsing** — strongly-typed per-command args classes generated up front.
-- **Serialization** — per-type JSON/Markdown writers emitted directly, dispatched through a closed
-  `switch` over the discovered `[Output]` types.
+- **Serialization** — per-type writers emitted for the declared results and enabled formats.
+  The generator follows nested properties, supported collections, streams and explicit subtypes.
 
 Because every type is known statically, the trimmer never needs to preserve reflection metadata.
 There are no `[RequiresUnreferencedCode]`, `[DynamicDependency]`, or `MakeGenericType` calls.
@@ -51,37 +51,24 @@ The authoritative check: the publish must succeed with **zero** `IL2026` / `IL30
 warnings. Any such warning means reflection crept in somewhere and is a failure to fix before
 shipping — not something to suppress with `<TrimmerRootDescriptor>` or `#pragma`.
 
-## Serialization is AOT-safe by construction
+## Keep the result type visible
 
-A generic `Serialize<T>(T value)` is AOT-safe **iff no reflection runs over `T`**. The generated
-implementation routes every call through a closed switch — one concrete arm per registered type:
-
-```csharp
-// simplified generated code
-return value switch
-{
-    ServerInfo v       => OutputJson.WriteServerInfo(writer, v),
-    List<ServerInfo> v => OutputJson.WriteListServerInfo(writer, v),
-    // …one arm per [Output] type and its collections…
-    _ => throw new NotSupportedException($"Type {typeof(T)} is not marked [Output].")
-};
-```
-
-Each arm is concrete and trimmer-safe. You just call `formatter.Serialize(myObj)` and the right
-writer is selected at compile time.
+Return a concrete model, a supported collection or an explicitly declared polymorphic base.
+The generated command calls its result writer directly. The writer switches on the format
+once and uses typed property access for the whole result, including streamed items.
+For manual output, call `IOutput.WriteAsync<T>` with a type the generator can determine
+at the call site. Open generic helpers cannot provide a closed set of writers.
 
 ## Why not `System.Text.Json` source generation?
 
 `System.Text.Json` source generation (`JsonSerializerContext`) is itself a source generator. **One
 source generator cannot see another generator's output** (Roslyn runs them independently), so STJ
-would never observe a context that SuperCli emits. The fix is to emit the JSON writers directly via
-`Utf8JsonWriter`, mirroring the Markdown renderer — fully self-contained, no STJ coupling, no
-reflection.
+would never observe a context that SuperCli emits. SuperCli uses `Utf8JsonWriter` directly
+and reads explicit `[JsonDerivedType]` and `[JsonPolymorphic]` metadata at compile time.
 
 ## AOT-hostile things to avoid in your commands
 
-- `JsonSerializer.Serialize(object, ...)` overloads (IL2026) — use the generated `IOutputFormatter`.
+- Reflection-based `JsonSerializer.Serialize(object, ...)` overloads (IL2026). Return the result directly.
 - `typeof(T).GetProperties()` / `Activator.CreateInstance` / `MakeGenericType`.
 - Reflection-based serializers (YamlDotNet, Newtonsoft with reflection, etc.).
-- Marking only an outer type `[Output]` while leaving a nested reference type unmarked — the
-  generator emits diagnostic `SCOUT001` telling you to mark it.
+- Runtime scans for derived types. Declare the supported variants on the base or interface.

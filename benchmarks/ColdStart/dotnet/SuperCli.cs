@@ -5,15 +5,20 @@ namespace ColdStart;
 
 internal static class Adapter
 {
+    // Each process runs one command. Capture its result without stdout or context injection.
+    internal static int CommandResult;
+
     internal static int Invoke(string[] args)
     {
 #if FULL_HOST
+        int code;
         var app = CliApplication.CreateBuilder().Build();
-        try { return app.RunAsync(args).GetAwaiter().GetResult(); }
+        try { code = app.RunAsync(args).GetAwaiter().GetResult(); }
         finally { app.DisposeAsync().GetAwaiter().GetResult(); }
 #else
-        return CliApplication.RunOnceAsync(args).GetAwaiter().GetResult();
+        var code = CliApplication.RunOnceAsync(args).GetAwaiter().GetResult();
 #endif
+        return code == 0 ? CommandResult : code;
     }
 }
 
@@ -21,10 +26,10 @@ internal static class Adapter
 internal sealed class Commands
 {
     [Command("run")]
-    public int Simple(string text) => Work.Simple(text);
+    public void Simple(string text) => Adapter.CommandResult = Work.Simple(text);
 
     [Command("batch run")]
-    public int Complex(string source, string target, string format, int jobs,
+    public void Complex(string source, string target, string format, int jobs,
         int retries, long limit, double ratio, int timeout, bool verbose = false, bool force = false) =>
-        Work.Complex(source, target, format, jobs, retries, limit, ratio, timeout, verbose, force);
+        Adapter.CommandResult = Work.Complex(source, target, format, jobs, retries, limit, ratio, timeout, verbose, force);
 }

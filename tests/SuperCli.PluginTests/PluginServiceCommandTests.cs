@@ -16,7 +16,7 @@ public sealed class PluginServiceCommandTests
             public interface IReport { int Read(); }
             [Command("report")] public sealed class Report(IReport report)
             {
-                [Command("read")] public int Read() => report.Read();
+                [Command("read")] public void Read(SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = report.Read();
             }
             [Command("local")] public sealed class Local
             {
@@ -99,7 +99,10 @@ public sealed class PluginServiceCommandTests
                 public string Echo(string input) => throw new InvalidOperationException("echo refused");
                 public int Inspect(CountedValue value) => 0;
             }
-            [Command("local")] public class Local(IBindingProbe probe) { [Command("run")] public int Run() => probe.Count; }
+            [Command("local")] public class Local(IBindingProbe probe)
+            {
+                [Command("run")] public void Run(SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = probe.Count;
+            }
             """;
         const string plugin = """
             using System;

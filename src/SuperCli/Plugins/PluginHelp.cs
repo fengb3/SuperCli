@@ -4,7 +4,7 @@ namespace SuperCli.Plugins;
 
 internal static class PluginHelp
 {
-    internal static string Render(CommandNode node, HostGlobalOption[] globals)
+    internal static string Render(CommandNode node, HostGlobalOption[] globals, string outputHelp)
     {
         var text = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(node.Summary))
@@ -45,7 +45,7 @@ internal static class PluginHelp
         options.Add(("-?, -h, --help", "Show help and usage information"));
         if (node.Path.Length == 0)
             options.Add(("--version", "Show version information"));
-        options.Add(("--output <format>", "Output format: json or markdown (default: json)"));
+        options.Add(("--output <format>", outputHelp));
         AppendSection(text, "Options:", options);
         if (!string.IsNullOrWhiteSpace(node.Command?.Example))
             text.AppendLine().AppendLine("Example:").Append("  ").AppendLine(node.Command.Example);

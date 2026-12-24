@@ -57,14 +57,12 @@ public static class CommandExtensionEmitter
     /// 生成单个扩展方法。
     /// <para>
     /// 从 <c>context.ParsedArgs</c> 取出对应 Args 实例，unboxing 后映射到方法参数，调用原始方法。
-    /// 支持四种返回类型：void、int、Task、Task&lt;int&gt;。
+    /// 等待异步返回值，并在命令过滤器和当前作用域内完成输出。
     /// </para>
     /// </summary>
     private static void EmitExtensionMethod(MethodOption m, CommandMethodModel method, string containingType)
     {
         var sanitizedId = method.Id;
-        var nonExcludedParams = method.Parameters.Where(p => !p.IsExcluded).ToList();
-        var returnType = method.ReturnType;
 
         m.WithName($"ParseCommandArgsAndCall_{sanitizedId}")
          .WithReturnType("async Task")
@@ -79,33 +77,17 @@ public static class CommandExtensionEmitter
         m.AppendLine($"var parsed = (Args__{sanitizedId})context.ParsedArgs!;");
 
         // 构建方法调用参数
-        var invokeArgs = BuildInvocationArgs(method, nonExcludedParams);
+        var invokeArgs = BuildInvocationArgs(method);
         var invocation = $"instance.{method.MethodName}({string.Join(", ", invokeArgs)})";
 
-        if (returnType == "System.Int32")
-        {
-            m.AppendLine($"context.ExitCode = {invocation};");
-        }
-        else if (returnType == "System.Threading.Tasks.Task")
-        {
-            m.AppendLine($"await {invocation};");
-        }
-        else if (returnType.StartsWith("System.Threading.Tasks.Task<"))
-        {
-            m.AppendLine($"context.ExitCode = await {invocation};");
-        }
-        else // void or unknown
-        {
-            m.AppendLine($"{invocation};");
-        }
+        var expression = method.AwaitReturn ? "await " + invocation : invocation;
+        if (method.ResultType == null) m.AppendLine($"{expression};");
+        else m.AppendLine($"await GeneratedOutput.Write(sp, context, {expression});");
     }
 
-    private static List<string> BuildInvocationArgs(
-        CommandMethodModel method,
-        List<ParameterModel> nonExcludedParams)
+    private static List<string> BuildInvocationArgs(CommandMethodModel method)
     {
         var invokeArgs = new List<string>();
-        int argIndex = 0;
         for (int i = 0; i < method.Parameters.Count; i++)
         {
             var param = method.Parameters[i];
@@ -113,8 +95,8 @@ public static class CommandExtensionEmitter
             {
                 if (param.FullyQualifiedType == "System.Threading.CancellationToken")
                     invokeArgs.Add("context.CancellationToken");
-                else if (param.FullyQualifiedType == "SuperCli.IOutputFormatter")
-                    invokeArgs.Add("sp.GetRequiredService<global::SuperCli.IOutputFormatter>()");
+                else if (param.FullyQualifiedType == "SuperCli.IOutput")
+                    invokeArgs.Add("sp.GetRequiredService<global::SuperCli.IOutput>()");
                 else if (param.FullyQualifiedType == "SuperCli.CommandExecuteContext")
                     invokeArgs.Add("context");
                 else
@@ -123,7 +105,6 @@ public static class CommandExtensionEmitter
             else
             {
                 invokeArgs.Add($"parsed.{param.Name}");
-                argIndex++;
             }
         }
 

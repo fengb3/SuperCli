@@ -91,7 +91,7 @@ The context carries everything a filter or command needs about the current invoc
 | `CommandDepth`    | How deep in the command tree (root = 0)                  |
 | `CancellationToken` | Cancelled on `Ctrl+C`                                  |
 | `ParsedArgs`      | The strongly-typed parsed arguments object               |
-| `OutputFormat`    | Active `--output` value (`"json"` / `"markdown"`)        |
+| `OutputFormat`    | Canonical name of the selected output format, after resolving aliases |
 | `Items`           | `Dictionary<string, object>` for passing data between filters |
 | `ExitCode`        | Exit code slot                                           |
 

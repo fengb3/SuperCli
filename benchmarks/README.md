@@ -10,7 +10,7 @@ process and executes one command. For just the .NET entries, use
 
 ## Output formatting
 
-The [Native AOT formatter benchmark](Output/README.md) compares the current
+The [Native AOT formatter benchmark](Output/README.md) compares the 0.3.0
 generated JSON and Markdown writers, generated calls to sealed formatters
 and a shared typed visitor. It measures steady-state serialization, managed
 allocation and published executable size.
@@ -44,6 +44,11 @@ that the input arrays remain unchanged. It also checks the one-shot workloads
 through both entry points. Each measured invocation
 checks its exit code. No command writes to the console or loads plugins. All
 scenarios share the same command tree.
+
+Run these probes serially. On this branch, plain commands return `void` and save
+their result in a static field. The harness consumes it after each successful
+call to keep the direct path free of context injection and console I/O.
+The historical timings predate this extra step.
 
 | Case | Command | Expected exit | What changes |
 | --- | --- | ---: | --- |

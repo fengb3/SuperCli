@@ -208,7 +208,10 @@ public sealed class PluginLoggingTests
         var h = new GeneratorFixture([Host], assemblyName: "LogHost").Emit();
         const string source = """
             using SuperCli.Attributes;
-            [Command("plain")] public sealed class Plain { [Command("run")] public int Run() => 17; }
+            [Command("plain")] public sealed class Plain
+            {
+                [Command("run")] public void Run(SuperCli.CommandExecuteContext ctx) => ctx.ExitCode = 17;
+            }
             """;
         var p = new PluginServiceBindingTests.Module("Plain", source, commands: [new(["plain", "run"], "", "", [])]);
         await using var app = PluginServiceBindingTests.Build(new HostCommandCatalog("", "", [], [], []), h, p);

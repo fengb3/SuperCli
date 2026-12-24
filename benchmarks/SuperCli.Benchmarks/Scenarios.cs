@@ -24,8 +24,12 @@ internal sealed record Invocation(string[] Args, int Expected, ServiceLifetime? 
         };
     }
 
-    internal int Check(int code) => code == Expected ? code :
-        throw new InvalidOperationException($"{string.Join(' ', Args)} returned {code}, expected {Expected}.");
+    internal int Check(int exitCode)
+    {
+        var code = ProbeHost.ConsumeResult(exitCode);
+        return code == Expected ? code :
+            throw new InvalidOperationException($"{string.Join(' ', Args)} returned {code}, expected {Expected}.");
+    }
 
     internal static async Task VerifyAsync()
     {

@@ -89,7 +89,7 @@ public static class CliApplicationBuilderEmitter
                     {{registrations}}
                     builder.Services.AddScoped<CommandExecuteContext>();
                     {{registerOptions}}
-                    builder.Services.AddScoped<IOutputFormatter, OutputFormatterImpl>();
+                    GeneratedOutput.Register(builder.Services);
                     return builder;
                 }
 
@@ -176,6 +176,7 @@ public static class CliApplicationBuilderEmitter
                         if (tail != 0) global::System.Array.Copy(remaining, end, compact, kept, tail);
                         remaining = compact;
                     }
+                    if (!_reuseContext) services.GetService<GeneratedOutput>()?.Bind(context);
                     if (_plugins != null)
                         return run.DispatchAsync(services, context, remaining, token, {{validate}});
                     return CommandDispatcher.Dispatch(services, remaining, token, _reuseContext ? context : null);

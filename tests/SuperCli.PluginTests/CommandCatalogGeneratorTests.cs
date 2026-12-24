@@ -27,7 +27,8 @@ public class CommandCatalogGeneratorTests
             /// </example>
             /// <param name="x">输入</param>
             [Command("average"), CommandFilter<Filter>]
-            public int Average(CancellationToken token, double x, int? y = null) => (int)x + (y ?? 0);
+            public void Average(CancellationToken token, CommandExecuteContext ctx, double x, int? y = null) =>
+                ctx.ExitCode = (int)x + (y ?? 0);
         }
         public class Filter : ICommandFilter
         {

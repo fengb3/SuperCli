@@ -16,6 +16,10 @@ public sealed record PluginExport(string ContractId, string Fingerprint, string 
 internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string Id, string Rid, string Library,
     string CatalogId, PluginGroup[] Groups, PluginCommand[] Commands, PluginImport[] Imports, PluginExport[] Exports)
 {
+    // v2 catalogs published before configurable formats always accepted both.
+    internal static string[] LegacyOutputFormats => ["json", "markdown"];
+    public string[] OutputFormats { get; init; } = LegacyOutputFormats;
+
     internal static PluginManifest Read(string path)
     {
         try
@@ -81,9 +85,16 @@ internal sealed record PluginManifest(int SchemaVersion, int AbiVersion, string 
                 exports.GroupBy(e => (e.ContractId, e.Key)).Any(g => g.Count() > 1 && g.Any(e => e.Name == null)))
                 throw Invalid("Duplicate or ambiguous service declaration.");
 
+            var formats = ReadProperty(value, "outputFormats").ValueKind == JsonValueKind.Undefined
+                ? LegacyOutputFormats
+                : ReadArray(value, "outputFormats", item => NonEmptyString(item, "outputFormats"));
+            if (formats.Length == 0 || formats.Distinct(StringComparer.Ordinal).Count() != formats.Length ||
+                formats.Any(f => f[0] == '-' || f.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))))
+                throw Invalid("'outputFormats' must contain distinct, valid format names.");
+
             return new PluginManifest(2, 2, id, rid, library, catalogId,
                 ReadArray(value, "groups", ReadGroup, optional: groupsOptional),
-                ReadArray(value, "commands", ReadCommand), imports, exports);
+                ReadArray(value, "commands", ReadCommand), imports, exports) { OutputFormats = formats };
         }
 
         private PluginExport ReadExport(JsonElement item)

@@ -4,26 +4,31 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace SuperCli.PluginTests;
 
+[Collection("Plugin console")]
 public sealed class ConcreteOutputTests
 {
     private const string Source = """
         using SuperCli;
         using SuperCli.Attributes;
 
-        [Output] public record Item(int Number, string Name, bool Enabled, ulong[] Limits, decimal? Amount);
-        [Output] public record Page(Item[] Items);
+        public record Item(int Number, string Name, bool Enabled, ulong[] Limits, decimal? Amount);
+        public record Page(Item[] Items);
+
+        [Command("sample")]
+        public class Sample
+        {
+            [Command("read")]
+            public Page Read() => new Page(new Item[]
+            {
+                new(int.MinValue, "a\"b", true, new ulong[] { 0, ulong.MaxValue }, decimal.MaxValue),
+                new(int.MaxValue, "", false, new ulong[0], null)
+            });
+        }
 
         public static class Entry
         {
-            public static string Run()
-            {
-                IOutputFormatter formatter = new OutputFormatterImpl(new CommandExecuteContext());
-                return formatter.Serialize(new Page(new Item[]
-                {
-                    new(int.MinValue, "a\"b", true, new ulong[] { 0, ulong.MaxValue }, decimal.MaxValue),
-                    new(int.MaxValue, "", false, new ulong[0], null)
-                }));
-            }
+            public static async System.Threading.Tasks.Task<int> Run() =>
+                await CliApplication.RunOnceAsync(new[] { "sample", "read" });
         }
         """;
 
@@ -34,8 +39,8 @@ public sealed class ConcreteOutputTests
         var formatter = compilation.GetTypeByMetadataName("SuperCli.OutputJsonFormatter");
         Assert.NotNull(formatter);
         Assert.True(formatter.IsSealed);
-        var writers = compilation.GetTypeByMetadataName("SuperCli.OutputJson")!;
-        var methods = writers.GetMembers().OfType<IMethodSymbol>().Where(m => m.Name.StartsWith("Write")).ToArray();
+        var writers = compilation.GetTypeByMetadataName("SuperCli.GeneratedOutput")!;
+        var methods = writers.GetMembers().OfType<IMethodSymbol>().Where(m => m.Name.StartsWith("Write_") && m.Parameters[0].Type.Name == "OutputJsonFormatter").ToArray();
         Assert.NotEmpty(methods);
         Assert.All(methods, m => Assert.True(SymbolEqualityComparer.Default.Equals(formatter, m.Parameters[0].Type)));
 
@@ -53,11 +58,19 @@ public sealed class ConcreteOutputTests
     }
 
     [Fact]
-    public void JsonPreservesScalarTypesAndPrecisionAcrossNestedRows()
+    public async Task JsonPreservesScalarTypesAndPrecisionAcrossNestedRows()
     {
         var run = new GeneratorFixture([Source]).Emit().GetType("Entry")!.GetMethod("Run")!
-            .CreateDelegate<Func<string>>();
-        using var document = JsonDocument.Parse(run());
+            .CreateDelegate<Func<Task<int>>>();
+        var saved = Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+            Assert.Equal(0, await run());
+        }
+        finally { Console.SetOut(saved); }
+        using var document = JsonDocument.Parse(output.ToString());
         var rows = document.RootElement.GetProperty("items");
         Assert.Equal(2, rows.GetArrayLength());
         Assert.Equal(int.MinValue, rows[0].GetProperty("number").GetInt32());

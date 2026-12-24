@@ -32,8 +32,11 @@ public sealed class LocalContextTests
         public class Commands
         {
             [Command("check")]
-            public int Check(CommandExecuteContext ctx) =>
-                ctx.Items.TryGetValue("id", out var id) ? (int)id : ctx.CommandDepth;
+            public void Check(CommandExecuteContext ctx) =>
+                ctx.ExitCode = ctx.Items.TryGetValue("id", out var id) ? (int)id : ctx.CommandDepth;
+            [Command("format")]
+            public Task Format(CommandExecuteContext ctx, IOutput output) =>
+                output.WriteAsync(ctx.OutputFormat + "/" + output.Format).AsTask();
         }
 
         public static class Entry
@@ -95,7 +98,18 @@ public sealed class LocalContextTests
             Assert.Equal((count, count), await Run.Value(Configure, ["tree", "branch", "check", "--output", "markdown"]));
             Assert.Equal(count, calls.Count);
             Assert.Equal("markdown", calls[0].OutputFormat);
+            Assert.Equal("markdown", calls[^1].OutputFormat);
             Assert.Equal("tree branch check", calls[^1].CommandName);
+            calls.Clear();
+            using var text = new StringWriter();
+            var saved = Console.Out;
+            try
+            {
+                Console.SetOut(text);
+                Assert.Equal((0, count), await Run.Value(Configure, ["tree", "branch", "format", "--output", "markdown"]));
+                Assert.Equal("markdown/markdown", text.ToString().Trim());
+            }
+            finally { Console.SetOut(saved); }
             calls.Clear();
             Assert.Equal((0, 1), await Run.Value(Configure, ["tree", "branch", "check", "--help"]));
             Assert.Single(calls);

@@ -74,8 +74,9 @@ These parameters are **never** CLI options — the framework resolves them for y
 | ----------------------------- | -------------------------------------------------------- |
 | `CancellationToken`           | A token cancelled on `Ctrl+C`                            |
 | `CommandExecuteContext`       | The current execution context (see [filters.md](filters.md)) |
-| `IOutputFormatter`            | The [scoped formatter](output-formatting.md) for this run |
-| Any other DI-registered type  | Resolved from the service provider (see [di.md](di.md))  |
+| `IOutput`                     | The [manual output service](output-formatting.md) for this run |
+
+Resolve other services through the command constructor, as described in [di.md](di.md).
 
 ```csharp
 // ct is NOT --ct; it's the Ctrl+C token. go is the only real option here.
@@ -85,11 +86,12 @@ public void Go(string go = "go", CancellationToken ct = default) { /* ... */ }
 
 ## Exit codes & errors
 
-Return `int` or `Task<int>` to control the exit code:
+Set `CommandExecuteContext.ExitCode` to report the process status. An integer returned by a
+command, including `Task<int>` and `ValueTask<int>`, is formatted as data on stdout.
 
 ```csharp
 [Command("equal")]
-public async Task<int> Equal(int x, int y) => x == y ? 0 : 1;
+public void Equal(int x, int y, CommandExecuteContext context) => context.ExitCode = x == y ? 0 : 1;
 ```
 
 To short-circuit from a filter or anywhere in the pipeline, throw:
