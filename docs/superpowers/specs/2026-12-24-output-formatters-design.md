@@ -1,10 +1,10 @@
 # SuperCli 输出管线与具体类型 Formatter
 
-2026-12-24 · [Issue #25](https://github.com/fengb3/SuperCli/issues/25) · 暂定 0.3.1 · 基线 `master@b274c6e`（0.3.0）
+2026-12-24 · [Issue #25](https://github.com/fengb3/SuperCli/issues/25) · 0.3.1 · 基线 `master@b274c6e`（0.3.0）
 
 **已选方案**　源生成器为每个可用的模型和格式组合生成强类型写入方法。运行时根据 `--output` 选择格式，调用点使用具体 Formatter 类型。接受更多生成代码，避免逐属性反射、装箱和接口分发。
 
-**本次草案的进度**　已实现全局格式配置、普通结果自动输出、通用与精确特化 Formatter、显式多态、异步流和宿主插件格式校验。示例见 [OutputDemo](../../../demo/SuperCli.OutputDemo)。本分支包含破坏性改动，版本号待发布前确认。
+**0.3.1 实现范围**　全局格式配置、普通结果自动输出、通用与精确特化 Formatter、显式多态、异步流和宿主插件格式校验。示例见 [OutputDemo](../../../demo/SuperCli.OutputDemo)，破坏性改动见[升级说明](../../release-notes/0.3.1.md)。
 
 ## 希望开发者怎样使用
 
@@ -162,6 +162,8 @@ Concrete 的 JSON 配对耗时差异在本轮波动范围内，完整序列化�
 
 [OutputDemo](../../../demo/SuperCli.OutputDemo) 的 EXE 为 3,467 KiB。运行 `mib run 你好 --pause --output jsonl`，保持 stdin 打开，读到可解析的 `text_delta` 后才写入换行。进程随后写出 `completed` 并正常退出。Text 同样在放行前读到了增量。空流、JSON 特化、通用 JSON 数组和中途异常也在本机原生程序上验证。
 
+发布前用相同的两个主 Demo 可执行文件，在 Windows x64 上交替启动新进程，测量从启动到退出的耗时。每组先预热文件缓存，再各跑 24 次。`server list` 和 `server port` 各跑 JSON 与 Markdown，四组中位数差均小于 0.54 ms，四分位区间均重叠。共享机器上没有观察到一致的变化。这组结果包含进程启动和输出开销，不能据此推算单独的序列化吞吐量。
+
 ## 从 0.3.0 迁移
 
 1. 删除 DTO 上的 `[Output]`。把 `Console.WriteLine(formatter.Serialize(value))` 换成 `return value`，更新方法的返回类型。只有需要手动控制时才注入 `IOutput` 并调用 `await output.WriteAsync(value)`。不要再返回同一份结果。
@@ -178,4 +180,4 @@ Concrete 的 JSON 配对耗时差异在本轮波动范围内，完整序列化�
 - [x] [显式多态](../../../tests/SuperCli.PluginTests/OutputPolymorphismTests.cs)与[模型诊断](../../../tests/SuperCli.PluginTests/OutputShapeTests.cs)覆盖基类、接口、未登记类型、异构嵌套集合与标识冲突。
 - [x] [子进程流测试](../../../tests/SuperCli.IntegrationTests/OutputStreamTests.cs)验证生产者等待时可读到完整首行，以及空流、多行原始 JSON、异常和整条流特化。
 - [x] [生命周期测试](../../../tests/SuperCli.PluginTests/OutputLifetimeTests.cs)覆盖背压、取消、单次枚举、作用域释放和后续调用的格式重置。
-- [ ] 发布前单独复测正式实现的性能与体积，确认版本号与迁移说明，再统一更新两个包的共享版本。
+- [x] 复测 Native AOT 示例的进程耗时与体积，补充迁移说明，并将两个包的共享版本更新为 0.3.1。
