@@ -145,6 +145,14 @@ public static class OutputFormatterEmitter
             {
                 ns.Class(cls =>
                 {
+                    cls.WithName("OutputJsonFormatter")
+                       .WithKeyword("internal")
+                       .WithKeyword("sealed");
+                    EmitJsonFormatterMembers(cls);
+                });
+
+                ns.Class(cls =>
+                {
                     cls.WithName("OutputJson")
                        .WithKeyword("internal")
                        .WithKeyword("static");
@@ -241,6 +249,7 @@ public static class OutputFormatterEmitter
 
             m.AppendLine("using var ms = new MemoryStream();");
             m.AppendLine("using var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true });");
+            m.AppendLine("var formatter = new OutputJsonFormatter(writer);");
 
             m.Switch(s =>
             {
@@ -250,7 +259,7 @@ public static class OutputFormatterEmitter
                     s.Case(c =>
                     {
                         c.Value = $"{entry.TypeFqn} v";
-                        c.AppendLine($"OutputJson.Write{entry.MarkdownMethodName}(writer, v);");
+                        c.AppendLine($"OutputJson.Write{entry.MarkdownMethodName}(formatter, v);");
                         c.AppendLine("break;");
                     });
                 }
@@ -299,6 +308,53 @@ public static class OutputFormatterEmitter
 
     // ===== JSON writers =====
 
+    // The generated call site and the concrete formatter agree on the CLR type.
+    // Only the formatter needs to know which Utf8JsonWriter overload handles it.
+    private static readonly Dictionary<SpecialType, (string Name, string JsonMethod)> ScalarWriters = new()
+    {
+        [SpecialType.System_String] = ("String", "String"),
+        [SpecialType.System_Boolean] = ("Boolean", "Boolean"),
+        [SpecialType.System_DateTime] = ("DateTime", "String"),
+        [SpecialType.System_Byte] = ("Byte", "Number"),
+        [SpecialType.System_SByte] = ("SByte", "Number"),
+        [SpecialType.System_Int16] = ("Int16", "Number"),
+        [SpecialType.System_UInt16] = ("UInt16", "Number"),
+        [SpecialType.System_Int32] = ("Int32", "Number"),
+        [SpecialType.System_UInt32] = ("UInt32", "Number"),
+        [SpecialType.System_Int64] = ("Int64", "Number"),
+        [SpecialType.System_UInt64] = ("UInt64", "Number"),
+        [SpecialType.System_Single] = ("Single", "Number"),
+        [SpecialType.System_Double] = ("Double", "Number"),
+        [SpecialType.System_Decimal] = ("Decimal", "Number"),
+    };
+
+    private static void EmitJsonFormatterMembers(TypeOption cls)
+    {
+        cls.AppendLine("""
+            private readonly Utf8JsonWriter _writer;
+            internal OutputJsonFormatter(Utf8JsonWriter writer) => _writer = writer;
+            internal void BeginObject() => _writer.WriteStartObject();
+            internal void EndObject() => _writer.WriteEndObject();
+            internal void BeginArray() => _writer.WriteStartArray();
+            internal void EndArray() => _writer.WriteEndArray();
+            internal void WritePropertyName(string name) => _writer.WritePropertyName(name);
+            internal void WriteNull(string name) => _writer.WriteNull(name);
+            internal void WriteNullValue() => _writer.WriteNullValue();
+            internal void WriteRawJson(string name, JsonElement value)
+            {
+                _writer.WritePropertyName(name);
+                if (value.ValueKind == JsonValueKind.Undefined) _writer.WriteNullValue();
+                else _writer.WriteRawValue(value.GetRawText(), skipInputValidation: true);
+            }
+            """);
+        foreach (var (name, jsonMethod) in ScalarWriters.Values)
+        {
+            var type = name == "String" ? "string?" : "global::System." + name;
+            cls.AppendLine($"internal void Write{name}(string name, {type} value) => _writer.Write{jsonMethod}(name, value);");
+            cls.AppendLine($"internal void Write{name}Value({type} value) => _writer.Write{jsonMethod}Value(value);");
+        }
+    }
+
     private static void EmitJsonMembers(TypeOption cls, ImmutableArray<OutputClosureEntry> closure)
     {
         foreach (var entry in closure)
@@ -316,29 +372,17 @@ public static class OutputFormatterEmitter
         {
             m.WithName("Write" + entry.MarkdownMethodName)
              .WithReturnType("void")
-             .WithParameters("Utf8JsonWriter w", $"{entry.TypeFqn} v")
+             .WithParameters("OutputJsonFormatter w", $"{entry.TypeFqn} v")
              .WithKeyword("internal")
              .WithKeyword("static");
 
-            m.AppendLine("w.WriteStartObject();");
+            m.AppendLine("w.BeginObject();");
 
             foreach (var prop in entry.Properties)
             {
                 if (prop.IsRawJson)
                 {
-                    // Raw JSON passthrough (JsonElement): WriteRawValue(GetRawText()) preserves the
-                    // native JSON type (object/array/number/bool/string/null) verbatim — no re-escaping.
-                    // Guard JsonValueKind.Undefined (an uninitialized default JsonElement) since GetRawText()
-                    // throws there; ValueKind == Null returns "null" which is valid raw JSON.
-                    m.AppendLine($"w.WritePropertyName(\"{CamelCase(prop.Name)}\");");
-                    m.If(isUndef =>
-                    {
-                        isUndef.Condition = $"v.{prop.Name}.ValueKind == JsonValueKind.Undefined";
-                        isUndef.AppendLine("w.WriteNullValue();");
-                    }).Else(e =>
-                    {
-                        e.AppendLine($"w.WriteRawValue(v.{prop.Name}.GetRawText(), skipInputValidation: true);");
-                    });
+                    m.AppendLine($"w.WriteRawJson(\"{CamelCase(prop.Name)}\", v.{prop.Name});");
                 }
                 else if (prop.IsScalar)
                 {
@@ -363,7 +407,7 @@ public static class OutputFormatterEmitter
                 }
             }
 
-            m.AppendLine("w.WriteEndObject();");
+            m.AppendLine("w.EndObject();");
         });
     }
 
@@ -376,11 +420,11 @@ public static class OutputFormatterEmitter
         {
             m.WithName("Write" + entry.MarkdownMethodName)
              .WithReturnType("void")
-             .WithParameters("Utf8JsonWriter w", $"{entry.TypeFqn} items")
+             .WithParameters("OutputJsonFormatter w", $"{entry.TypeFqn} items")
              .WithKeyword("internal")
              .WithKeyword("static");
 
-            m.AppendLine("w.WriteStartArray();");
+            m.AppendLine("w.BeginArray();");
             m.For(f =>
             {
                 f.WithInitializer("int i = 0")
@@ -388,7 +432,7 @@ public static class OutputFormatterEmitter
                  .WithIterator("i++");
                 f.AppendLine($"Write{entry.Element!.MarkdownMethodName}(w, items[i]);");
             });
-            m.AppendLine("w.WriteEndArray();");
+            m.AppendLine("w.EndArray();");
         });
     }
 
@@ -406,7 +450,7 @@ public static class OutputFormatterEmitter
             isNull.AppendLine("w.WriteNullValue();");
         }).Else(e =>
         {
-            e.AppendLine("w.WriteStartArray();");
+            e.AppendLine("w.BeginArray();");
             e.For(f =>
             {
                 f.WithInitializer("int i = 0")
@@ -417,28 +461,15 @@ public static class OutputFormatterEmitter
                 else
                     f.AppendLine($"Write{prop.CollectionElementSimpleName}(w, v.{prop.Name}[i]);");
             });
-            e.AppendLine("w.WriteEndArray();");
+            e.AppendLine("w.EndArray();");
         });
     }
 
-    /// <summary>Resolves the Utf8JsonWriter method suffix and value argument for a scalar of the given type.</summary>
+    /// <summary>Bind a scalar to its concrete writer, preserving the existing string conversions.</summary>
     private static (string suffix, string valueArg) ScalarWriteParts(SpecialType st, bool isEnum, string expr)
     {
-        if (isEnum) return ("String", expr + ".ToString()");
-        return st switch
-        {
-            SpecialType.System_String => ("String", expr),
-            SpecialType.System_Boolean => ("Boolean", expr),
-            SpecialType.System_Char => ("String", expr + ".ToString()"),
-            SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal
-                or SpecialType.System_Int32 or SpecialType.System_UInt32
-                or SpecialType.System_Int64 or SpecialType.System_UInt64
-                or SpecialType.System_Int16 or SpecialType.System_UInt16
-                or SpecialType.System_Byte or SpecialType.System_SByte
-                => ("Number", expr),
-            SpecialType.System_DateTime => ("String", expr),
-            _ => ("String", expr + ".ToString()"), // Guid, DateTimeOffset, TimeSpan, etc.
-        };
+        if (!isEnum && ScalarWriters.TryGetValue(st, out var writer)) return (writer.Name, expr);
+        return ("String", expr + ".ToString()"); // enum, char, Guid, DateTimeOffset, TimeSpan
     }
 
     /// <summary>Full statement to write a scalar property as a JSON name/value pair (nullable-aware).</summary>
