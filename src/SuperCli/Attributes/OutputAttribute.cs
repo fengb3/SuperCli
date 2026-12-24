@@ -3,7 +3,7 @@ namespace SuperCli.Attributes;
 /// <summary>
 /// Marks a class or struct as a serializable CLI output type. The source generator
 /// collects all <c>[Output]</c> types and generates reflection-free serializers
-/// (JSON via <c>System.Text.Json</c> source generation, plus Markdown renderers)
+/// (JSON via a concrete formatter over <c>Utf8JsonWriter</c>, plus Markdown renderers)
 /// so commands can produce structured output under Native AOT.
 /// </summary>
 /// <remarks>

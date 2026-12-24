@@ -94,7 +94,7 @@ Concrete 的 JSON 配对耗时差异在本轮波动范围内，完整序列化�
 ## 后续工作与验收
 
 - [x] 三种方案对照，检查生成代码、逐字节输出、托管分配和 Native AOT 发布体积。
-- [ ] 内置 JSON 使用具体 Formatter。覆盖嵌套对象、数组和列表、可空值、枚举及原始 JSON。保留旧命令兼容性作为过渡。
+- [x] 内置 JSON 使用具体 Formatter，保留旧命令兼容性作为过渡。[生成器测试](../../../tests/SuperCli.PluginTests/ConcreteOutputTests.cs)验证类型绑定和嵌套精度，[集成测试](../../../tests/SuperCli.IntegrationTests/OutputTests.cs)覆盖对象、数组和列表、可空值、枚举及原始 JSON。
 - [ ] 统一全局格式表、帮助与诊断，测试默认值、别名、非法值、`--` 边界和调用隔离。
 - [ ] 自动绑定普通返回值并迁移退出码。覆盖直接执行、过滤器、DI、插件和下游迁移示例。
 - [ ] 开放通用 Formatter 和精确特化，迁移 Markdown，确定 Text、CSV 等内置格式的首批范围。对旧的手动序列化接口提供迁移说明。
