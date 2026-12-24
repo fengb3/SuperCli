@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <SuperCliInstallSkill>false</SuperCliInstallSkill>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants Condition="'$(JsonOnly)' == 'true'">$(DefineConstants);JSON_ONLY</DefineConstants>
+    <DefineConstants Condition="'$(Variant)' == 'visitor'">$(DefineConstants);VISITOR</DefineConstants>
+    <DefineConstants Condition="'$(Variant)' == 'concrete'">$(DefineConstants);CONCRETE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="$(RuntimeFrameworkVersion)" />
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="$(RuntimeFrameworkVersion)" />
+    <KnownRuntimePack Update="Microsoft.NETCore.App" LatestRuntimeFrameworkVersion="$(RuntimeFrameworkVersion)" />
+    <!-- Keep the original Direct implementation independent of changes in src/. -->
+    <PackageReference Include="SuperCli" Version="[0.3.0]" />
+    <Compile Include="$(Fixture)" />
+    <Compile Include="Visitor.cs" Condition="'$(Variant)' == 'visitor'" />
+    <Compile Include="Concrete.cs" Condition="'$(Variant)' == 'concrete'" />
+    <Compile Include="Timing.cs" Condition="'$(Timing)' == 'true'" />
+    <Compile Include="Program.cs" Condition="'$(Timing)' != 'true'" />
+  </ItemGroup>
+  <!-- ExcludeAssets="analyzers" alone can leave the packaged generator on the compiler command line. -->
+  <Target Name="RemoveSuperCliProbeAnalyzers" AfterTargets="ResolveLockFileAnalyzers"
+          Condition="'$(Variant)' != 'direct'">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer->WithMetadataValue('NuGetPackageId', 'SuperCli'))" />
+    </ItemGroup>
+  </Target>
+</Project>

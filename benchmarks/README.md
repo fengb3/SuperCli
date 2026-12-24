@@ -8,6 +8,13 @@ It runs the same two commands across languages. Each observation starts a new
 process and executes one command. For just the .NET entries, use
 `python benchmarks/ColdStart/run.py --only jit aot` on Windows x64.
 
+## Output formatting
+
+The [Native AOT formatter benchmark](Output/README.md) compares the current
+generated JSON and Markdown writers, generated calls to sealed formatters
+and a shared typed visitor. It measures steady-state serialization, managed
+allocation and published executable size.
+
 ## Earlier .NET diagnostics
 
 The older projects below are retained to reproduce past experiments. They use
