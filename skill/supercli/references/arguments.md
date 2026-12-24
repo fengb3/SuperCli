@@ -63,8 +63,17 @@ public void Go(string go = "go", CancellationToken ct = default) { /* ... */ }
 
 ## Supported types
 
-Parsed from string via the standard converters: `int`, `long`, `double`, `bool`, `string`, enums,
-`DateTime`, `Guid`, and nullable variants. `bool` parameters become **flags** (presence = `true`).
+The generated parser handles `string`, `char`, `bool`, the signed and unsigned 8-, 16-, 32-
+and 64-bit integers, `float`, `double`, `decimal` and their nullable variants.
+Named `bool` options are **flags** (presence = `true`).
+
+## Numeric input
+
+Use invariant numbers for options and positional arguments. Write `0.75` and `1000`.
+Omit digit grouping. A dot always marks the decimal point, so `1.000` means one.
+Commas and custom signs cause a parse error. Only `float` and `double` accept
+exponents such as `1.25e2`. For a negative positional value,
+use the named form, e.g. `--count -2`, because a leading `-` marks an option.
 
 ## Excluded parameters (auto-injected, not CLI options)
 
