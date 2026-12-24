@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace SuperCli.PluginTests;
 
 [Collection("Plugin console")]
@@ -28,6 +30,17 @@ public sealed class RunOnceTests
 
             [Command("echo")] public void Echo([Argument] string text, int? count = null) =>
                 Console.Write($"{text}/{count}");
+
+            [Command("numbers")]
+            public void Numbers([Argument] double ratio, float scale, decimal? amount = null) =>
+                Console.Write(ratio == 0.75 && scale == 125f && amount == 1.25m ? 42 : 0);
+
+            [Command("limits")]
+            public void Limits(sbyte a, byte b, short c, ushort d, uint e, long f, ulong g,
+                char delimiter, [Argument] bool enabled) =>
+                Console.Write(a == sbyte.MinValue && b == byte.MaxValue && c == short.MinValue && d == ushort.MaxValue
+                && e == uint.MaxValue && f == long.MinValue && g == ulong.MaxValue
+                && delimiter == ',' && enabled ? 42 : 0);
 
             [Command("exit")] public void Exit()
             {
@@ -185,7 +198,7 @@ public sealed class RunOnceTests
     }
 
     [Fact]
-    public async Task RoutesWideCommandTreesAndRespectsTheCurrentNumberFormat()
+    public async Task RoutesWideCommandTreesWithInvariantSigns()
     {
         var methods = string.Join("\n", Enumerable.Range(0, 128).Select(i =>
             $"[Command(\"item-{i}\")] public void Item{i}(int n) => System.Console.Write({i} + n);"));
@@ -193,21 +206,112 @@ public sealed class RunOnceTests
             using SuperCli.Attributes;
             [Command("wide")] public class Wide { {{methods}} }
             """]);
-        var original = System.Globalization.CultureInfo.CurrentCulture;
-        var custom = (System.Globalization.CultureInfo)original.Clone();
+        var original = CultureInfo.CurrentCulture;
+        var custom = (CultureInfo)original.Clone();
         custom.NumberFormat.NegativeSign = "~";
         try
         {
-            System.Globalization.CultureInfo.CurrentCulture = custom;
+            CultureInfo.CurrentCulture = custom;
             foreach (var index in new[] { 0, 64, 127 })
             {
-                string[] args = ["wide", $"item-{index}", "--n", "~2"];
+                string[] args = ["wide", $"item-{index}", "--n", "-2"];
                 var expected = (0, (index - 2).ToString(custom), "");
                 Assert.Equal(expected, await Capture(run, true, args));
                 Assert.Equal(expected, await Capture(run, false, args));
             }
+            foreach (var once in new[] { true, false })
+                Assert.Equal(1, (await Capture(run, once, "wide", "item-0", "--n", "~2")).Code);
         }
-        finally { System.Globalization.CultureInfo.CurrentCulture = original; }
+        finally { CultureInfo.CurrentCulture = original; }
+    }
+
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("fr-FR")]
+    [InlineData("zh-CN")]
+    public async Task ParsesNumbersIndependentlyOfCulture(string culture)
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            foreach (var once in new[] { true, false })
+            {
+                var result = await Capture(Host.Value, once, "probe", "numbers",
+                    "0.75", "--SCALE", "1.25e2", "--amount", "1.25");
+                Assert.Equal((0, "42", ""), result);
+            }
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+    }
+
+    [Fact]
+    public async Task GlobalNumberOptionsUseTheSameInvariantSyntax()
+    {
+        var run = Compile([Commands, """
+            using SuperCli.Attributes;
+            [GlobalOptions] public class Options
+            {
+                [Option("--rate", ShortName = "-r")] public double? Rate { get; set; }
+            }
+            [Command("global")] public class Global(Options options)
+            {
+                [Command("read")] public void Read() => System.Console.Write(options.Rate == 0.75 ? 42 : 0);
+            }
+            """]);
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            foreach (var once in new[] { true, false })
+            {
+                Assert.Equal((0, "42", ""), await Capture(run, once, "--rate", "0.75", "global", "read"));
+                var error = await Capture(run, once, "-r", "0,75", "global", "read");
+                Assert.Equal(1, error.Code);
+                Assert.Contains("'0,75' for argument '-r'", error.Error);
+            }
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+    }
+
+    [Theory]
+    [InlineData("--ratio", "0,75")]
+    [InlineData("--scale", "1,000")]
+    [InlineData("--amount", "1,25")]
+    [InlineData("--amount", "79228162514264337593543950336")]
+    public async Task RejectsAmbiguousNumbersAndOverflowWithTheOriginalInput(string name, string value)
+    {
+        foreach (var once in new[] { true, false })
+        {
+            var result = await Capture(Host.Value, once, "probe", "numbers", "0.75", "--scale", "125", name, value);
+            Assert.Equal(1, result.Code);
+            Assert.Contains($"'{value}' for argument '{name}'", result.Error);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PreservesIntegerLimitsAndNonNumericConversions(bool once)
+    {
+        var result = await Capture(Host.Value, once, "probe", "limits", "true",
+            "--a", "-128", "--b", "255", "--c", "-32768", "--d", "65535",
+            "--e", "4294967295", "--f", "-9223372036854775808", "--g", "18446744073709551615",
+            "--delimiter", ",");
+        Assert.Equal((0, "42", ""), result);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyALiteralLeadingDashPreventsPositionalBinding(bool once)
+    {
+        foreach (var text in new[] { "", "\u200B-2" })
+        {
+            Assert.Equal((0, text + "/", ""), await Capture(Host.Value, once, "probe", "echo", text));
+        }
+        Assert.Equal(1, (await Capture(Host.Value, once, "probe", "echo", "-2")).Code);
+        Assert.Equal((0, "-2/", ""), await Capture(Host.Value, once, "probe", "echo", "--text", "-2"));
     }
 
     [Fact]

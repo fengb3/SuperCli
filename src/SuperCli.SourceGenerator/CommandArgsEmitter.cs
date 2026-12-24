@@ -219,7 +219,7 @@ public static class CommandArgsEmitter
                 {
                     f.If(positionalIf =>
                     {
-                        positionalIf.Condition = $"!name.StartsWith(\"-\") && positionalIndex < {positionalParams.Count}";
+                        positionalIf.Condition = $"positionalIndex < {positionalParams.Count} && !name.StartsWith('-')";
 
                         positionalIf.Switch(sw =>
                         {
@@ -360,19 +360,24 @@ public static class CommandArgsEmitter
             m.AppendLine("return args[++index];");
         });
 
-        cls.Method(m =>
-        {
-            m.WithName("ParseValue<T>")
-             .WithReturnType("T")
-             .WithParameters("string name", "string value", "global::System.Func<string,T> convert")
-             .WithKeyword("public")
-             .WithKeyword("static");
-            m.AppendLine("try { return convert(value); }");
-            m.AppendLine("catch (global::System.Exception ex) when (ex is global::System.FormatException or global::System.OverflowException)");
-            m.AppendLine("{");
-            m.AppendLine("    throw new global::SuperCli.Exceptions.ArgumentParseException($\"Failed to parse value '{value}' for argument '{name}'.\");");
-            m.AppendLine("}");
-        });
+        cls.AppendLine("""
+            public static T ParseNumber<T>(string name, string value, global::System.Globalization.NumberStyles style)
+                where T : struct, global::System.Numerics.INumberBase<T>
+            {
+                if (T.TryParse(value, style, global::System.Globalization.CultureInfo.InvariantCulture, out var result))
+                    return result;
+                throw InvalidValue(name, value);
+            }
+
+            public static T ParseValue<T>(string name, string value) where T : struct, global::System.IParsable<T>
+            {
+                if (T.TryParse(value, null, out var result)) return result;
+                throw InvalidValue(name, value);
+            }
+
+            private static global::SuperCli.Exceptions.ArgumentParseException InvalidValue(string name, string value) =>
+                new($"Failed to parse value '{value}' for argument '{name}'.");
+            """);
 
         cls.Method(m =>
         {
@@ -403,7 +408,19 @@ public static class CommandArgsEmitter
     internal static string GetParseExpression(SpecialType specialType, string nameExpression, string value)
     {
         var type = ParseType(specialType);
-        return type == null ? value : $"ParseArgsHelper.ParseValue<{type}>({nameExpression}, {value}, {type}.Parse)";
+        if (type == null) return value;
+        if (specialType is SpecialType.System_Boolean or SpecialType.System_Char)
+            return $"ParseArgsHelper.ParseValue<{type}>({nameExpression}, {value})";
+
+        // Never let an invariant thousands separator turn a decimal comma such as 0,75 into 75.
+        const string styles = "global::System.Globalization.NumberStyles";
+        var style = specialType switch
+        {
+            SpecialType.System_Single or SpecialType.System_Double => $"{styles}.Float",
+            SpecialType.System_Decimal => $"{styles}.Number & ~{styles}.AllowThousands",
+            _ => $"{styles}.Integer"
+        };
+        return $"ParseArgsHelper.ParseNumber<{type}>({nameExpression}, {value}, {style})";
     }
 
     internal static string? ParseType(SpecialType specialType) => specialType switch

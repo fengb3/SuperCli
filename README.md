@@ -109,6 +109,20 @@ app greet --name Alice --count 3
 
 `CancellationToken` parameters are automatically excluded from CLI options — the framework injects a token tied to `Ctrl+C`.
 
+### Numeric input
+
+SuperCli uses invariant number formats for named options, positional arguments and
+global options. Use a dot for decimals and omit digit grouping, as in
+`--ratio 0.75 --limit 5000000`. Floating-point options also accept exponents
+such as `1.25e2`. The application's current culture and output formatting stay unchanged.
+
+**Upgrading from 0.3.1 or earlier** — Earlier generated parsers used the current culture.
+Check scripts for decimal commas, grouping and custom signs before rebuilding
+your CLI and any plugins that define commands. Inputs such as `0,75` and `1,000`
+now produce a parse error (exit code 1). For floating-point and decimal options,
+`1.000` now means one even on systems where it previously meant one thousand.
+For localized input, accept a `string` and parse it in your command with the intended culture.
+
 ### Nested Commands
 
 Nested classes with `[Command]` create multi-level paths:

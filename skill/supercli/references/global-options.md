@@ -44,6 +44,7 @@ public sealed class OptionAttribute(string name) : Attribute
 - `Name` is the long form (`--kebab`). Always include the `--` prefix.
 - `ShortName` is optional (e.g. `-v`). Omit it for long-form-only options.
 - A `bool` property is a **flag** (presence sets it to `true`).
+- Numeric values follow the [same invariant format as command arguments](arguments.md#numeric-input).
 
 ## Default values & environment variables
 
