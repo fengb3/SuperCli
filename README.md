@@ -150,7 +150,7 @@ public void Add(int x, int y) { ... }
 
 ## Command results and output formats
 
-> This branch introduces breaking changes after 0.3.0. An integer returned from a
+> **Breaking change in [0.3.1](https://github.com/fengb3/SuperCli/releases/tag/v0.3.1).** An integer returned from a
 > command is written to stdout as data. Set `CommandExecuteContext.ExitCode` or
 > throw `CommandExitException` to report failure. The application entry points
 > still return the process exit code.

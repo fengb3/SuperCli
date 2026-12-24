@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <PackageReleaseNotes>https://github.com/fengb3/SuperCli/releases/tag/v$(Version)</PackageReleaseNotes>
   </PropertyGroup>
 </Project>
